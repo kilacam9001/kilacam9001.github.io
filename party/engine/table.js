@@ -33,26 +33,50 @@ export class Table {
     for (const p of this.seats) if (p) Object.assign(p, { cards: null, bet: 0, total: 0, folded: true, last: null, acted: null, shown: false });
     const plays = p => ready.includes(p);
     this.handNo++; this.sb = sb; this.bb = bb;
-    this.button = this.after(this.button, plays).seat;
-    // with two players the button posts the small blind
-    const small = ready.length === 2 ? this.seats[this.button] : this.after(this.button, plays);
-    const big = this.after(small.seat, plays);
+    const { small, big } = this.moveBlinds(ready, plays);
     this.deck = shuffled(this.rand);
     for (const p of ready) { p.cards = []; p.folded = false; }
     const order = []; let q = this.after(this.button, plays);
     for (let i = 0; i < ready.length; i++) { order.push(q.seat); q = this.after(q.seat, plays); }
     for (let r = 0; r < 2; r++) for (const s of order) this.seats[s].cards.push(this.deck.pop());
-    this.pay(small, sb); this.pay(big, bb);
+    if (small) this.pay(small, sb);
+    this.pay(big, bb);
     this.street = 'preflop'; this.currentBet = bb; this.minRaise = bb; this.bigSeat = big.seat;
     this.aggressor = -1;
     this.phase = 'dealing';
     return [
       { t: 'hand', no: this.handNo, button: this.button, sb, bb },
-      { t: 'blind', seat: small.seat, kind: 'small', amount: small.bet, allIn: !small.chips },
+      ...(small ? [{ t: 'blind', seat: small.seat, kind: 'small', amount: small.bet, allIn: !small.chips }] : []),
       { t: 'blind', seat: big.seat, kind: 'big', amount: big.bet, allIn: !big.chips },
       { t: 'deal', order },
     ];
   }
+
+  // The big blind always moves on to the next player, so nobody skips it or pays it twice. The small blind follows it and the
+  // button follows that, even onto the seat of someone who has just been knocked out (a "dead" small blind or button).
+  moveBlinds(ready, plays) {
+    const two = ready.length === 2;
+    let small, big;
+    if (this.lastBig === undefined) {      // first hand
+      this.button = this.after(this.button, plays).seat;
+      small = two ? this.seats[this.button] : this.after(this.button, plays);
+      big = this.after(small.seat, plays);
+      this.lastSmall = small.seat;
+    } else {
+      big = this.after(this.lastBig, plays);
+      if (two) { small = this.after(big.seat, plays); this.button = this.lastSmall = small.seat; }      // the button posts the small blind
+      else {
+        this.button = this.lastSmall; this.lastSmall = this.lastBig;
+        small = plays(this.seats[this.lastSmall]) ? this.seats[this.lastSmall] : null;
+        // going from two players to more, the old button may be the new big blind: put it just before the small blind
+        const from = (a, b) => (b - a + 7) % 8;
+        if (this.button === big.seat || this.button === this.lastSmall || from(this.button, this.lastSmall) > from(this.button, big.seat)) this.button = this.before(this.lastSmall, plays).seat;
+      }
+    }
+    this.lastBig = big.seat;
+    return { small, big };
+  }
+  before(seat, ok) { for (let i = 1; i <= 8; i++) { const p = this.seats[(seat - i + 8) % 8]; if (p && ok(p)) return p; } return null; }
 
   pay(p, amount) { const a = Math.min(amount, p.chips); p.chips -= a; p.bet += a; p.total += a; return a; }
 
@@ -128,9 +152,9 @@ export class Table {
 
   collect() {
     const ev = [], bets = this.seats.filter(p => p?.bet > 0).sort((a, b) => b.bet - a.bet);
-    if (bets.length) {      // money nobody matched goes back
+    if (bets.length) {      // money nobody matched goes back, unless its owner left the table
       const extra = bets[0].bet - (bets[1]?.bet || 0);
-      if (extra > 0) { const p = bets[0]; p.bet -= extra; p.total -= extra; p.chips += extra; ev.push({ t: 'refund', seat: p.seat, amount: extra }); }
+      if (extra > 0 && !bets[0].folded) { const p = bets[0]; p.bet -= extra; p.total -= extra; p.chips += extra; ev.push({ t: 'refund', seat: p.seat, amount: extra }); }
     }
     const from = this.seats.filter(p => p?.bet > 0).map(p => ({ seat: p.seat, amount: p.bet }));
     for (const p of this.seats) if (p) { p.bet = 0; p.acted = null; if (!p.folded && p.last && !p.last.allIn) p.last = null; }
