@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Riverhouse</title>
+<link rel="stylesheet" href="./tv.css">
+<script type="importmap">{"imports":{"three":"../vendor/three/three.module.min.js"}}</script>
+</head>
+<body data-world="saloon" data-screen="title">
+<div id="stub" aria-hidden="true"></div>
+<canvas id="gl" aria-hidden="true"></canvas>
+<div id="shade" aria-hidden="true"></div>
+
+<main id="title" class="screen">
+  <h1>Riverhouse</h1>
+  <p>Texas Hold'em on the TV. Your cards on your phone.</p>
+  <button id="open">Open the table</button>
+</main>
+
+<section id="lobby" class="screen">
+  <div class="ticket">
+    <p class="goto"><span>On your phone, go to</span><b class="url"></b></p>
+    <div class="code" aria-label="Room code"></div>
+    <div class="scan"><div class="qr"></div><p>Or point your phone's camera here</p></div>
+  </div>
+  <div class="guests">
+    <ol class="seats"></ol>
+    <div class="terms"></div>
+    <p class="waiting" role="status"></p>
+  </div>
+</section>
+
+<section id="game" class="screen">
+  <div id="plates"></div>
+  <div id="bets"></div>
+  <div id="pot"><span>Pot</span><b></b><ul></ul></div>
+  <div id="join"><span class="url"></span><b class="code"></b></div>
+  <div id="level"><b></b><span></span></div>
+  <div id="sign" role="status"><div class="board"><div class="who"></div><div class="words"><div class="line"></div><div class="sub"></div></div></div></div>
+  <div id="pops" aria-hidden="true"></div>
+</section>
+
+<section id="podium" class="screen">
+  <h2></h2>
+  <div class="steps"></div>
+  <p class="rest"></p>
+  <p class="again"></p>
+</section>
+
+<div id="paused" class="over" hidden><div><h2>Paused</h2><p></p></div></div>
+<div id="lost" hidden role="alert"><b></b><span></span></div>
+<div id="wake" hidden>Press any key for sound and full screen</div>
+<button id="mute" aria-label="Sound"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.5v-13L7.500 9.500z"/><path class="on" d="M15 9a4.200 4.200 0 0 1 0 6M17.500 6.500a7.700 7.700 0 0 1 0 11"/><path class="off" d="M15.500 9.500l5 5M20.500 9.500l-5 5"/></svg></button>
+<script type="module" src="./tv.js"></script>
+</body>
+</html>
