@@ -62,6 +62,6 @@ export async function host(first, on) {
   const base = new URL('../', import.meta.url), url = base.href.replace(/\/$/, ''), broker = new URLSearchParams(location.search).get('broker');
   const join = { url, short: url.replace(/^https?:\/\//, ''), qr: await qrcode.toString(`${url}/?code=${room.code}${options.port ? '&broker=' + broker : ''}`, { type: 'svg', margin: 1, errorCorrectionLevel: 'M' }) };
   on.status?.('open'); on.hosted?.({ code: room.code, key: room.key });
-  room.addScreen({ seatOf: null, say: m => { if (m.t === 'state') { const c = structuredClone(m); on.state?.(c.state, c.events); } } }, join);
+  room.addScreen({ seatOf: null, say: m => { if (m.t === 'state') { const c = structuredClone(m); on.state?.(c.state, c.events); } else if (m.t === 'chat') { on.chat?.(structuredClone(m)); keep(); } } }, join);
   keep();
 }

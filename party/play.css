@@ -143,6 +143,7 @@ body[data-world=nightclub]{
 .segrow small{font-size:14px;opacity:.85;text-wrap:balance}
 .segrow button[aria-pressed=true]{background:var(--main);color:var(--mainink)}
 [data-world=riviera] .segrow button[aria-pressed=true]{background:#f8eed9;color:#173f46}
+[data-world=riviera] .sheet .segrow button[aria-pressed=true]{background:var(--main);color:var(--mainink)}
 [data-world=nightclub] .segrow{border-radius:28px}[data-world=nightclub] .segrow button{border-radius:24px}
 .people{list-style:none;margin-bottom:14px}
 .people li{display:flex;align-items:center;gap:12px;min-height:64px;border-bottom:1px solid color-mix(in srgb,var(--line) 45%,transparent)}
@@ -275,6 +276,71 @@ input[type=range]::-moz-range-thumb{width:30px;height:30px;border-radius:50%;bac
 .toast{position:absolute;left:16px;right:16px;bottom:calc(env(safe-area-inset-bottom) + 176px);z-index:8;margin:auto;max-width:440px;padding:14px 16px;text-align:center;background:var(--edge);color:#fff6e3;border:1.5px solid var(--line);border-radius:6px;box-shadow:0 8px 24px rgba(0,0,0,.5);pointer-events:none}
 #net{position:absolute;inset:0 0 auto;z-index:9;padding:calc(env(safe-area-inset-top) + 8px) 12px 8px;text-align:center;background:#fff3d6;color:#33160a;font-size:16px}
 
+/* ---- chat: a page of its own over the game, always the size of what the keyboard leaves in sight */
+.footrow{display:grid;grid-template-columns:auto 1fr;gap:10px}.footrow .chatbtn{padding-left:20px;padding-right:20px}
+.chatbtn{position:relative}
+.count{position:absolute;top:-7px;right:-5px;min-width:24px;height:24px;padding:0 6px;border-radius:12px;background:#d3222f;color:#fff;font:700 14px/24px system-ui,-apple-system,Roboto,sans-serif;text-align:center;letter-spacing:0;box-shadow:0 0 0 2px var(--edge)}
+.count.dot{min-width:12px;width:12px;height:12px;padding:0;top:-3px;right:-3px;background:var(--glow)}
+.top .count{top:-3px;right:-9px}
+.top .count.dot{top:7px;right:0}
+.top .menu{flex:none}
+.top.full{gap:8px}.top.full .menu{padding-left:7px;padding-right:7px}
+.menu.two{width:min-content;text-align:center;line-height:1.15;display:grid;place-items:center}
+.menu.last{background:var(--main);color:var(--mainink);border-radius:5px;text-decoration:none}
+button.menu.last{text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px}
+[data-world=riviera] .top .menu.last{background:#fff3d9;color:#173f46}
+.chat{position:fixed;left:0;right:0;top:0;height:100%;z-index:10;display:flex;flex-direction:column;background:var(--panel);color:var(--panelink,var(--ink));padding:env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);--ink:var(--panelink,#fff6e3)}
+.chat:focus-visible{outline:none}
+.chat>*{width:100%;max-width:620px;margin-inline:auto}
+.chat header{display:flex;align-items:center;justify-content:space-between;padding:4px 6px 4px 16px;border-bottom:2px solid var(--line);touch-action:none}
+.chat h2{font-size:23px;padding-top:var(--drop)}[data-world=nightclub] .chat h2{font-size:18px}
+.turnbar{display:flex;align-items:center;gap:12px;padding:10px 12px 10px 16px;background:var(--lit);color:var(--litink);touch-action:none}
+.turnbar p{flex:1;font-size:18px;line-height:1.2}.turnbar p b{font-family:var(--type);font-weight:var(--w,400);margin-left:8px;font-variant-numeric:tabular-nums}
+.turnbar .btn{background:var(--litink);color:var(--back,#fff);font-size:17px;min-height:52px;padding-left:14px;padding-right:14px;white-space:nowrap}
+[data-world=skyline] .turnbar{--back:#ffe0a3}[data-world=riviera] .turnbar{--back:#fff3d9}[data-world=saloon] .turnbar{--back:#8f2212}[data-world=nightclub] .turnbar{--back:#7a1fb0}
+[data-world=saloon] .turnbar .btn{font-size:15px}[data-world=nightclub] .turnbar .btn{font-size:13px}
+.mid{position:relative;flex:1;min-height:0}
+.lines{position:absolute;inset:0;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;overflow-anchor:none}
+.lines:focus-visible{outline-offset:-3px}
+.pile{position:relative;min-height:calc(100% + 1px);display:flex;flex-direction:column;justify-content:flex-end;padding:14px 12px}
+.empty{margin:auto;text-align:center;opacity:.85}
+.line{display:flex;align-items:flex-end;gap:8px;margin-top:14px;max-width:88%}
+.line.more{margin-top:4px}
+.line .face{width:36px}.gap{width:36px;flex:none}
+.said{min-width:0}
+.by{display:block;font-size:14px;line-height:1.2;margin:0 0 3px 2px;opacity:.85}
+.said p{padding:8px 12px;font-size:17px;line-height:1.3;background:color-mix(in srgb,currentColor 13%,transparent);overflow-wrap:anywhere;border-radius:4px 12px 12px 12px}
+.own{align-self:flex-end}
+.own p{background:var(--main);color:var(--mainink);border-radius:12px 12px 4px 12px}
+[data-world=skyline] .said p{border-radius:3px;padding-top:11px}
+[data-world=riviera] .said p{border-radius:18px 18px 18px 4px}[data-world=riviera] .own p{border-radius:18px 18px 4px 18px}
+[data-world=saloon] .said p{border-radius:2px}
+[data-world=nightclub] .said p{border-radius:20px 20px 20px 5px}[data-world=nightclub] .own p{border-radius:20px 20px 5px 20px}
+.fresh{position:absolute;bottom:10px;left:50%;translate:-50% 0;min-height:48px;font-size:15px;white-space:nowrap}
+.chat form{background:var(--rail);color:var(--railink);border-top:2px solid var(--line);padding:10px 10px calc(env(safe-area-inset-bottom) + 10px);max-width:none;touch-action:none}
+.chat.kb form{padding-top:7px;padding-bottom:7px}.chat.kb header{padding-top:0;padding-bottom:0}.chat.kb h2{font-size:19px}[data-world=nightclub] .chat.kb h2{font-size:15px}.chat.kb .pile{padding-top:8px;padding-bottom:8px}.chat.kb .turnbar{padding-top:5px;padding-bottom:5px}
+.chat form>*{max-width:600px;margin-inline:auto}
+.note{font-size:16px;line-height:1.25;padding:0 4px 8px}.note:empty{display:none}
+.say{display:flex;gap:8px}
+.box{position:relative;flex:1;min-width:0}
+.say input{width:100%;height:52px;padding:var(--drop) 14px 0;font-size:18px;background:var(--well);box-shadow:inset 0 0 0 1.5px var(--line);border-radius:4px;-webkit-user-select:text;user-select:text;-webkit-appearance:none;appearance:none}
+.say input::placeholder{color:inherit;opacity:.65}
+.say input:focus-visible{outline-offset:0}
+.left{position:absolute;right:4px;top:-19px;font-size:14px;line-height:1;font-variant-numeric:tabular-nums;background:var(--edge);color:#fff6e3;padding:3px 6px;border-radius:4px}.left:empty{display:none}
+.say .btn{flex:none}.busy{opacity:.5}
+.pop{position:absolute;left:12px;right:12px;top:calc(env(safe-area-inset-top) + 64px);z-index:4;margin:auto;max-width:440px;display:flex;align-items:center;gap:10px;padding:8px 12px 8px 8px;background:var(--panel);color:var(--panelink,#fff6e3);border:1.5px solid var(--line);border-radius:6px;box-shadow:0 6px 18px rgba(0,0,0,.45);pointer-events:none}
+.pop .face{width:40px}.pop p{min-width:0;font-size:16px;line-height:1.25}
+.pop b{display:block;font-weight:inherit;font-size:14px;opacity:.85}
+.pop span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* ---- calling the game early */
+.calls{display:grid;gap:12px}
+.calls .btn{min-height:64px;gap:4px;padding-bottom:2px}.calls small{font:15px/1.2 var(--body);opacity:.9}
+.plain{color:inherit;text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:5px}.calls .plain{min-height:52px}
+.ch{text-align:right}.ch b{display:block;font-weight:inherit}.ch small{font-size:14px;opacity:.8}
+
+@media (max-width:385px),(orientation:landscape) and (max-height:500px){.top.full .mini{display:none}}
+@media (max-width:350px){.top .mini{display:none}.top{padding-left:10px}}
 @media (min-height:741px) and (orientation:portrait){.view.play{grid-template-rows:66px 108px minmax(0,1fr) 46px auto}.status p{font-size:19px}.myturn .status p{font-size:24px}.best.named{font-size:25px}[data-world=nightclub] .best.named{font-size:19px}}
 /* ---- small, wide and sideways screens */
 @media (max-height:600px) and (orientation:portrait){.view.play{grid-template-rows:54px 64px minmax(0,1fr) 30px auto}.time{height:22px}.slot,.acts .btn{height:60px}}

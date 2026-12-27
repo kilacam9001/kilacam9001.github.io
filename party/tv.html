@@ -28,6 +28,7 @@
     <ol class="seats"></ol>
     <div class="terms"></div>
     <p class="waiting" role="status"></p>
+    <ul class="feed empty"><li class="hint">Send a message from your phone and it shows up here</li></ul>
   </div>
 </section>
 
@@ -36,7 +37,7 @@
   <div id="bets"></div>
   <div id="pot"><span>Pot</span><b></b><ul></ul></div>
   <div id="join"><span class="url"></span><b class="code"></b></div>
-  <div id="level"><b></b><span></span></div>
+  <div id="level"><b></b><span></span><em hidden>Last hand</em></div>
   <div id="sign" role="status"><div class="board"><div class="who"></div><div class="words"><div class="line"></div><div class="sub"></div></div></div></div>
   <div id="pops" aria-hidden="true"></div>
 </section>
@@ -44,9 +45,12 @@
 <section id="podium" class="screen">
   <h2></h2>
   <div class="steps"></div>
+  <div class="count"></div>
   <p class="rest"></p>
   <p class="again"></p>
+  <ul class="feed empty"></ul>
 </section>
+<div id="talk"></div>
 
 <div id="paused" class="over" hidden><div><h2>Paused</h2><p></p></div></div>
 <div id="lost" hidden role="alert"><b></b><span></span></div>

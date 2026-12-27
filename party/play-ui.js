@@ -37,6 +37,7 @@ export function closeSheet() {
   if (!open) return;
   const s = open; open = null;
   s.wrap.remove(); document.getElementById('app').inert = false;
+  dispatchEvent(new Event('sheetclosed'));
   s.back?.focus?.({ preventScroll: true }); s.onclose?.();
 }
 export const sheetId = () => open?.id || null;
@@ -44,6 +45,7 @@ export function sheet(id, title, body, { onclose, cls = '', focus } = {}) {
   closeSheet();
   const back = document.activeElement;
   const born = performance.now();
+  document.querySelector('.toast')?.remove();
   const box = h('div', { class: 'sheet ' + cls, role: 'dialog', 'aria-modal': 'true', 'aria-label': title, tabindex: '-1' }, body);
   const wrap = h('div', { class: 'veil', onclick: e => { if (e.target === wrap && performance.now() - born > 350) closeSheet(); } }, box);
   // a second tap meant for the button underneath must not land on something in the sheet

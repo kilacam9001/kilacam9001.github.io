@@ -2,6 +2,8 @@
 import { connect } from './net.js';
 import { sound } from './sound.js';
 import { loadFaces, h, set, num, nth, names, fit, portrait, reaction, index } from './tv-bits.js';
+import { createTalk } from './tv-talk.js';
+import { createCount } from './tv-count.js';
 
 const $ = s => document.querySelector(s), body = document.body;
 const still = matchMedia('(prefers-reduced-motion: reduce)');
@@ -89,7 +91,7 @@ function join() {
     hello: () => ({ t: 'host', ...(room && { code: room.code, key: room.key }) }),
     on: {
       hosted: m => { room = { code: m.code, key: m.key }; write(sessionStorage, 'rhHost', room); },
-      state, error: m => { banner(m.text || 'Something went wrong'); clearTimeout(errorTimer); errorTimer = setTimeout(() => banner(), 6000); },
+      state, chat: m => talk.hear(m), error: m => { banner(m.text || 'Something went wrong'); clearTimeout(errorTimer); errorTimer = setTimeout(() => banner(), 6000); },
       status: s => {
         clearTimeout(lostTimer);
         if (s === 'lost') { fresh = true; lostTimer = setTimeout(() => banner('Lost the connection to the game', 'Trying again. Check the internet connection.'), 900); }
@@ -99,10 +101,10 @@ function join() {
   });
 }
 
-let fresh = true;
+let fresh = true, began = null;      // began: when this chip count started, or null to show it finished
 function state(next, events = []) {
   const prev = S; S = next; offset = next.now - Date.now();
-  const snap = fresh || !prev || prev.phase !== next.phase && next.phase !== 'playing'; fresh = false;
+  const back = fresh || !prev, snap = fresh || !prev || prev.phase !== next.phase && next.phase !== 'playing'; fresh = false;
   if (next.setup.world !== world) { world = next.setup.world; write(localStorage, 'rhWorld', world); }
   if (body.dataset.world !== world) { body.dataset.world = world; plates.forEach(p => p.el.remove()); plates.clear(); $('.seats').replaceChildren(); signKey = ''; }
   sound.world(world); dress();
@@ -110,12 +112,17 @@ function state(next, events = []) {
   if (was !== screen) {
     body.dataset.screen = screen; release(); later.splice(0).forEach(clearTimeout); flash = null; sound.play('calm');
     if (table && ready) table.idle(screen !== 'game');
-    if (prev) { if (screen === 'podium') sound.play('podium'); if (screen === 'game') sound.play('start'); }
+    began = screen === 'podium' && !back ? performance.now() : null; if (screen !== 'podium') { tally.stop(); delete $('#podium').dataset.key; }
+    if (prev) { if (screen === 'podium' && (back || !counting())) sound.play('podium'); if (screen === 'game') sound.play('start'); }
   }
   if (snap) release();
   try { if (table && ready) table.update(next, snap ? [] : events); } catch (e) { console.warn('table', e); }
   if (!snap) happen(events, prev);
-  draw();
+  if (!back && prev.phase === 'playing' && next.phase === 'playing' && prev.ending !== next.ending) {
+    if (next.ending) { shout('note', 'This is the last hand', 'Then we count the chips', 3200); sound.play('last'); }
+    else shout('note', 'Not the last hand after all', 'Carry on', 2600);
+  }
+  draw(); talk.tick();
 }
 
 /* ---------- what just happened: sounds, signs, and holding results back until they are seen ---------- */
@@ -199,6 +206,7 @@ function speech() {
     sub.push(main.name || 'Everyone else folded');
     return { kind: 'win', line, sub, who };
   }
+  if (results) return { kind: 'note', line: 'Everybody folded', sub: ['No pot this time'] };      // big blind left alone with no small blind
   if (flash && !(flash.kind === 'deal' && T.turn != null)) return flash;
   const p = T.turn != null && by(T.turn);
   if (p) {
@@ -284,7 +292,7 @@ function place() {
   const at = feltMap(A), boxes = [], pad = 8 * u;
   if (at) {
     const { size, gap, z, tilt } = plan.BOARD, b = cardBox(at, 0, z, gap * 4 + CARD.w * size, size, tilt); b.b += 62 * u; boxes.push(b);
-    for (const [s] of plates) { const [x, cz] = plan.SEATS[s].cards; boxes.push(cardBox(at, x, cz, CARD.w * 1.2 * 2.05, 1.2, .34)); }
+    for (const [s] of plates) { const [x, cz] = plan.SEATS[s].cards; const q = cardBox(at, x, cz, plan.SHOWN_SPAN.w, plan.SHOWN_SPAN.h / CARD.h, plan.SHOWN_SPAN.tilt); q.seat = s; boxes.push(q); }
     tabs.forEach((e, i) => { const p = at((i - 2) * gap, z + CARD.h * size / 2); e.style.transform = `translate(${p.x.toFixed(1)}px,${(p.y + 5 * u).toFixed(1)}px) translate(-50%,0)`; });
   } else {
     boxes.push({ l: W / 2 - 400 * u, r: W / 2 + 400 * u, t: A.board.y - 60 * u, b: A.board.y + 110 * u });
@@ -321,8 +329,34 @@ function place() {
     if (!p || Math.abs(p.x - i.x) + Math.abs(p.y - i.y) > .3) { i.o.el.style.transform = `translate(${i.x.toFixed(1)}px,${i.y.toFixed(1)}px) translate(-50%,-50%)`; last.set(i.s, { x: i.x, y: i.y }); }
     const b = i.a.bet; if (b && !i.o.bet.hidden) i.o.bet.style.transform = `translate(${b.x.toFixed(1)}px,${b.y.toFixed(1)}px) translate(-50%,-50%)`;
   }
+  scene = { A, at, boxes, u };
   if (A.pot) potEl.style.transform = `translate(${(A.pot.x - 46 * u).toFixed(1)}px,${A.pot.y.toFixed(1)}px) translate(0,-50%)`;
 }
+
+/* ---------- chat ---------- */
+let scene = null;
+const box = (e, pad = 0) => { const b = e.getBoundingClientRect(); return { l: b.left - pad, r: b.right + pad, t: b.top - pad, b: b.bottom + pad }; };
+// everything at the table that a speech bubble must not cover (hard), and what it would rather not (soft)
+function keepOff() {
+  const hard = [], soft = [], own = new Map(); if (!scene) return { hard, soft, own };
+  const { A, at, boxes, u } = scene, W = innerWidth, around = (p, w, h, dx = 0) => ({ l: p.x - w * u + dx * u, r: p.x + w * u + dx * u, t: p.y - h * u, b: p.y + h * u });
+  const sign = box($('#sign .board')); hard.push({ l: Math.min(sign.l, W / 2 - 460 * u), r: Math.max(sign.r, W / 2 + 460 * u), t: 0, b: Math.max(sign.b, 196 * u) });
+  for (const e of [$('#join'), $('#level'), $('#mute'), $('#wake'), $('#lost'), $('#paused > div'), potEl]) if (!e.closest('[hidden]')) hard.push(box(e, 4 * u));
+  hard.push(around(A.board, 400, 130)); if (A.pot) hard.push(around(A.pot, 140, 30, 90));
+  for (const b of boxes) { const p = by(b.seat); (b.seat == null || p?.dealt && !p.folded ? hard : soft).push(b); }
+  for (const [s, o] of plates) {
+    const plateBox = box(o.el.firstChild); plateBox.seat = s; own.set(s, plateBox); hard.push(plateBox);
+    // the last action hangs off the edge that faces the table, and comes and goes
+    const low = o.el.dataset.side === 'bottom'; soft.push({ seat: s, l: plateBox.l, r: plateBox.r, t: plateBox.t - (low ? 32 * u : 0), b: plateBox.b + (low ? 0 : 32 * u) });
+    if (o.tag.textContent) { const g = box(o.tag); g.seat = s; g.tag = true; hard.push(g); }
+    const a = A.find(q => q.seat === s), p = by(s); if (a?.bet && p && !p.out) (p.bet ? hard : soft).push(around(a.bet, 78, 26));
+    if (at && plan.SEATS[s].stack) soft.push(around(at(...plan.SEATS[s].stack), 95, 70));
+  }
+  return { hard, soft, own };
+}
+const talk = createTalk({ layer: $('#talk'), feeds: { lobby: $('#lobby .feed'), podium: $('#podium .feed') }, sound, now: {
+  get screen() { return body.dataset.screen; }, get world() { return world; }, player: s => by(s), plate: s => plates.has(s), room: keepOff,
+} });
 
 /* ---------- drawing each screen ---------- */
 function drawGame() {
@@ -333,6 +367,7 @@ function drawGame() {
   const ul = potEl.querySelector('ul'), key = side.map(p => p.amount).join();
   if (ul.dataset.key !== key) { ul.dataset.key = key; ul.replaceChildren(...side.map((p, i) => h('li', '', `${i ? side.length > 2 ? `Side ${i}` : 'Side' : 'Main'} ${num(p.amount)}`))); }
   set($('#join .url'), `Join at ${S.join?.short || location.host}`); set($('#join .code'), S.code);
+  $('#level span').hidden = S.ending; $('#level em').hidden = !S.ending;
   set($('#level b'), `Blinds ${num(T.sb)} / ${num(T.bb)}`); clockText();
   $('#paused').hidden = !S.paused; if (S.paused) set($('#paused p'), `${vip()} can carry on from their phone`);
   place();
@@ -369,18 +404,22 @@ function drawLobby() {
   fit(url, null, .5); fit($('.ticket .code'), $('.goto').clientWidth, .4); fit(w, null, .6); for (const n of list.querySelectorAll('.nm')) fit(n, null, .7);
 }
 
+// called early with chips still spread about: count them. One player left holding everything is an ordinary win.
+const tally = createCount({ root: $('#podium'), sound, still });
+const counting = () => S.early && !!S.podium?.length && (S.podium.some(p => p.net != null) || S.podium.filter(p => p.chips > 0).length > 1);
 function drawPodium() {
-  const P = S.podium || [], key = JSON.stringify([P, world]), e = $('#podium');
-  if (e.dataset.key !== key) {
-    e.dataset.key = key; set(e.querySelector('h2'), P[0] ? `${P[0].name} wins the night` : 'Good game');
+  const P = S.podium || [], key = JSON.stringify([P, world, S.early]), e = $('#podium');
+  set(e.querySelector('.again'), `${vip()} can deal another game`);
+  if (e.dataset.key !== key && counting()) { e.dataset.key = key; e.querySelector('.steps').replaceChildren(); e.querySelector('.rest').replaceChildren(); tally.build(P, world, began); }
+  else if (e.dataset.key !== key) {
+    tally.stop(); e.dataset.key = key; set(e.querySelector('h2'), P[0] ? `${P[0].name} wins the night` : 'Good game');
     e.querySelector('.steps').replaceChildren(...P.slice(0, 3).map((p, i) => {
       const d = h('div', `step p${i + 1}`), slab = h('div', 'slab'); d.dataset.who = p.seat;
       slab.append(h('div', 'nm', p.name), h('div', 'ch', `${num(p.chips)} chips`), h('div', 'pl', ['Winner', 'Second', 'Third'][i])); d.append(portrait(p, world), slab); return d;
     }));
     e.querySelector('.rest').replaceChildren(...P.slice(3).map(p => h('span', '', `${nth(p.place)} ${p.name}`)));
-    fit(e.querySelector('h2'), innerWidth * .88, .5); for (const n of e.querySelectorAll('.nm')) fit(n, null, .6);
+    fit(e.querySelector('h2'), innerWidth * .74, .5); for (const n of e.querySelectorAll('.nm')) fit(n, null, .6);
   }
-  set(e.querySelector('.again'), `${vip()} can deal another game`);
 }
 function draw() {
   if (!S) return;
@@ -429,4 +468,4 @@ await Promise.race([loadFaces(), new Promise(r => setTimeout(r, 2000))]);
 if (room) { body.dataset.screen = 'wait'; $('#wake').hidden = false; join(); } else $('#open').focus({ focusVisible: false });
 document.fonts.ready.then(() => { signKey = ''; sizes = null; draw(); });
 tick(); loadTable();
-if (new URLSearchParams(location.search).has('mock')) window.tv = { state, S: () => S, table: () => table };
+if (new URLSearchParams(location.search).has('mock')) window.tv = { state, chat: m => talk.hear(m), keepOff, S: () => S, table: () => table };

@@ -3,6 +3,7 @@ import { randomInt, newKey } from './random.js';
 import { best } from './cards.js';
 import { Table } from './table.js';
 import { choose } from './bot.js';
+import { line, hear } from './trash.js';
 
 const WORLDS = ['skyline', 'riviera', 'saloon', 'nightclub'], CHIPS = [2000, 5000, 10000];
 const SPEED = { quick: { level: 4, turn: 20 }, normal: { level: 8, turn: 30 }, slow: { level: 12, turn: 45 } };
@@ -12,12 +13,14 @@ const SPREAD = [0, 4, 2, 6, 1, 5, 3, 7];       // seat order, so a small group s
 const BOTS = ['Ace', 'Vegas', 'Tex', 'Jinx', 'River', 'Blaze', 'Dice', 'Domino'];      // names that suit any portrait
 export const cleanName = s => typeof s === 'string' ? s.normalize('NFC').replace(/[\p{C}\s]+/gu, ' ').trim().slice(0, 12).trim() : '';
 
+export const cleanChat = s => typeof s === 'string' ? [...s.normalize('NFC').replace(/[\p{Cc}\p{Zl}\p{Zp}\u202A-\u202E\u2066-\u2069\s]+/gu, ' ').trim()].slice(0, 120).join('').trim() : '';
+
 export class Fault extends Error { constructor(code, text) { super(text); this.code = code; } }
 
 export class Room {
   constructor(code, { pace = 1 } = {}) {
-    Object.assign(this, { code, pace, key: newKey(), phase: 'lobby', paused: false, screens: new Set(), watchers: new Set(), players: [], podium: null, touched: Date.now() });
-    this.setup = { world: 'saloon', chips: 5000, speed: 'normal', rebuy: false };
+    Object.assign(this, { code, pace, key: newKey(), phase: 'lobby', paused: false, screens: new Set(), watchers: new Set(), players: [], podium: null, ending: false, chat: [], touched: Date.now() });
+    this.setup = { world: 'saloon', chips: 5000, speed: 'normal', rebuy: false, trash: 'dirty' };
     this.table = new Table(randomInt);
     this.open = false;       // true while a player is being asked to act
   }
@@ -28,7 +31,7 @@ export class Room {
   freeSeat() { return SPREAD.find(s => !this.bySeat(s)); }
   get startSmall() { return this.setup.chips / 100; }
 
-  addScreen(sock, join) { this.screens.add(sock); this.join = join; this.tell(sock); }
+  addScreen(sock, join) { this.screens.add(sock); this.join = join; this.tell(sock); this.catchUp(sock); }
 
   join_(sock, { name, face, key }) {
     let p = typeof key === 'string' && this.players.find(q => q.key === key && !q.gone);
@@ -44,7 +47,7 @@ export class Room {
       if (p.sock && p.sock !== sock) { const old = p.sock; p.sock = null; old.seatOf = null; old.say({ t: 'error', code: 'replaced', text: 'You opened the game on another screen.' }); }
       p.sock = sock; p.away = false; p.missed = 0; sock.seatOf = p;
       sock.say({ t: 'joined', code: this.code, key: p.key, seat: p.seat });
-      this.pickVip(); this.nudge(); return this.send([], sock);
+      this.pickVip(); this.nudge(); this.send([], sock); return this.catchUp(sock);
     }
     const w = { name, face: this.goodFace(face), key: newKey(), sock };
     sock.seatOf = w; this.watchers.add(w);
@@ -52,7 +55,54 @@ export class Room {
     sock.say({ t: 'joined', code: this.code, key: w.key, seat: seated ? w.seat : null });
     this.nudge();
     this.send(seated ? [{ t: 'joined', seat: w.seat }] : [], sock);
+    this.catchUp(sock);
   }
+  // ---- chat: its own small message, so the whole picture is not sent again for every line
+  catchUp(sock) { sock.say({ t: 'chat', all: true, list: this.chat }); }
+  talk(w, text) {
+    text = cleanChat(text); const now = Date.now();
+    w.talked = (w.talked || []).filter(t => now - t < 10000);
+    if (!text) return;
+    if (w.talked.length >= 6) throw new Fault('slow', 'Easy there. Give it a few seconds.');
+    w.talked.push(now);
+    this.post(w, text); this.answer(w, text);
+  }
+  post(w, text) {
+    const line = { id: (this.chat.at(-1)?.id || 0) + 1, seat: w.seat ?? null, name: w.name, face: w.face, text, at: Date.now() };
+    this.chat = [...this.chat.slice(-49), line];
+    for (const s of [...this.screens, ...[...this.players, ...this.watchers].map(p => p.sock)]) s?.say({ t: 'chat', list: [line] });
+  }
+
+  // ---- computer players talking back (trash.js). One at a time, and never on their own for long.
+  mouth(p, kind, to, ms) {
+    if (!p || this.mouthing) return;
+    this.mouthing = setTimeout(() => {
+      this.mouthing = 0;
+      if (this.setup.trash === 'off' || this.paused || p.gone || !this.players.includes(p)) return;
+      const text = line(kind, p.name, to?.name, this.used ??= [], this.setup.trash);
+      if (text) { this.spoke = Date.now(); this.post(p, text); }
+    }, ms * this.pace); this.mouthing.unref?.();
+  }
+  answer(w, text) {
+    const bots = this.players.filter(p => p.bot && !p.gone); if (this.setup.trash === 'off' || !bots.length) return;
+    const low = text.toLowerCase(), named = bots.find(p => new RegExp(`\\b${p.name.toLowerCase()}\\b`).test(low));
+    if (named || Math.random() < .6) this.mouth(named || bots[randomInt(bots.length)], hear(text), w, 1400 + randomInt(1800));
+  }
+  // something happened at the table: now and then somebody has to say something about it
+  gloat(win) {
+    if (this.setup.trash === 'off' || Date.now() - (this.spoke || 0) < 9000) return;
+    const bots = this.players.filter(p => p.bot && !p.gone), any = l => l[randomInt(l.length)], some = n => Math.random() < n;
+    const best = win.pots.flatMap(p => p.winners).sort((a, b) => b.amount - a.amount)[0], champ = best && this.bySeat(best.seat);
+    if (!champ) return;      // with no small blind, everybody folding to the big blind leaves no pot to win
+    const gone = this.players.filter(p => p.out && this.table.inHand(p.seat) && this.table.at(p.seat).total === 0 && this.stacks.get(p.seat) > 0);
+    const lostBot = gone.find(p => p.bot), lostHuman = gone.find(p => !p.bot), others = bots.filter(p => !gone.includes(p));
+    if (lostHuman && others.length && some(.75)) return this.mouth(champ.bot ? champ : any(others), 'bust', lostHuman, 3600);
+    if (lostBot && some(.6)) return this.mouth(lostBot, 'out', null, 3600);
+    const paid = this.players.filter(p => p !== champ && this.stacks.get(p.seat) - this.table.at(p.seat).chips >= this.table.bb * 4);
+    if (champ.bot && paid.length && some(.45)) return this.mouth(champ, 'win', any(paid), win.contested ? 3400 : 1500);
+    const sore = paid.filter(p => p.bot && !p.out); if (!champ.bot && sore.length && some(.45)) this.mouth(any(sore), 'lost', champ, win.contested ? 3400 : 1500);
+  }
+
   goodFace(f) { return typeof f === 'string' && /^[a-z]+_[A-Z0-9]{2}$/.test(f) ? f : null; }
 
   seatWatcher(w) {
@@ -127,7 +177,7 @@ export class Room {
   startGame() {
     if (this.phase !== 'lobby') throw new Fault('bad', 'The game already started.');
     if (this.players.length < 2) throw new Fault('bad', 'You need at least two players.');
-    this.phase = 'playing'; this.paused = false; this.table = new Table(randomInt); this.levelStart = Date.now(); this.lastLevel = 0;
+    this.phase = 'playing'; this.paused = this.ending = false; this.table = new Table(randomInt); this.levelStart = Date.now(); this.lastLevel = 0;
     this.table.button = randomInt(8);
     for (const p of this.players) { Object.assign(p, { out: false, place: null, buys: 1, won: null, missed: 0 }); this.table.sit(p.seat, p.name, this.setup.chips); }
     this.newHand();
@@ -137,6 +187,7 @@ export class Room {
     const T = this.table;
     for (const p of this.players.filter(q => q.gone)) T.seats[p.seat] = null;
     this.players = this.players.filter(p => !p.gone);
+    if (this.ending) return this.finish();
     this.fillSeats();
     for (const p of this.players) {
       p.won = null;
@@ -166,6 +217,7 @@ export class Room {
       if (!big) continue;
       if (big.t === 'win') this.settle(big);
       this.send(ev);
+      if (big.t === 'win') this.gloat(big);
       const slow = T.runout;
       const ms = big.t === 'reveal' ? 2200 : big.t === 'win' ? (big.contested ? 6000 : 3500) : { flop: slow ? 2600 : 1900, turn: slow ? 3000 : 1500, river: slow ? 3600 : 1600 }[big.street];
       return this.wait(ms, () => this.advance());
@@ -195,6 +247,7 @@ export class Room {
     const ev = this.table.act(p.seat, kind, to);      // throws if it is not allowed
     this.open = false;
     this.send(ev);
+    if (ev[0].allIn && ev[0].kind !== 'call' && !p.bot && this.setup.trash !== 'off' && Math.random() < .4) this.mouth(this.players.filter(q => q.bot && !q.gone && q !== p)[0], 'allin', p, 1200);
     this.wait(ev[0].allIn ? 1300 : 600, () => this.advance());
   }
   potAll() { return this.table.seats.reduce((a, s) => a + (s ? s.total : 0), 0); }
@@ -209,23 +262,28 @@ export class Room {
   }
   buyIn(p) { this.table.at(p.seat).chips = this.setup.chips; p.out = false; p.buys++; }
 
-  finish() {
-    clearTimeout(this.timer); this.fn = null; this.open = false; this.idle = this.sleeping = this.paused = false;
+  finish(early = this.ending) {
+    clearTimeout(this.timer); this.fn = null; this.open = false; this.idle = this.sleeping = this.paused = this.ending = false;
     const T = this.table, chips = p => T.at(p.seat)?.chips || 0, net = p => chips(p) - (this.setup.rebuy ? p.buys * this.setup.chips : 0);
     const list = this.players.filter(p => !p.gone).sort((a, b) => (a.place || 0) - (b.place || 0) || net(b) - net(a));
-    this.podium = list.map((p, i) => ({ seat: p.seat, name: p.name, face: p.face, place: i + 1, chips: chips(p) }));
+    const spot = p => 1 + list.findIndex(q => q === p || (!p.place && !q.place && net(q) === net(p)));      // level on chips: they share the place
+    this.podium = list.map(p => ({ seat: p.seat, name: p.name, face: p.face, place: spot(p), chips: chips(p), ...(this.setup.rebuy && { net: net(p), buys: p.buys }) }));
+    this.early = early && (this.setup.rebuy || list.filter(p => chips(p) > 0).length > 1);      // one player left is a proper win, called or not
     this.phase = 'podium'; this.send();
   }
-  end() {
+  // the VIP calls it: after this hand, right now, or never mind
+  end(when = 'now') {
     if (this.phase !== 'playing') return;
+    if (when === 'cancel') { this.ending = false; return this.send(); }
+    if (when === 'hand' && !this.idle && !this.sleeping) { this.ending = true; return this.send(); }
     // an unfinished hand is called off and everyone gets their chips back
     for (const s of this.table.seats) if (s && this.table.phase !== 'over') { s.chips += s.total; s.total = s.bet = 0; }
     for (const p of this.players) if (this.table.at(p.seat)?.chips) p.place = null;
-    this.finish();
+    this.finish(true);
   }
   again() {
     if (this.phase !== 'podium') return;
-    this.phase = 'lobby'; this.podium = null; this.players = this.players.filter(p => !p.gone && (p.bot || p.sock));
+    this.phase = 'lobby'; this.podium = null; this.early = false; this.players = this.players.filter(p => !p.gone && (p.bot || p.sock));
     for (const p of this.players) Object.assign(p, { out: false, place: null, won: null, away: false });
     this.fillSeats(); this.pickVip(); this.send();
   }
@@ -234,12 +292,15 @@ export class Room {
   handle(sock, m) {
     this.touched = Date.now();
     const p = sock.seatOf;
-    if (!p || p.gone || this.watchers.has(p)) return;
+    if (!p || p.gone) return;
+    if (m.t === 'chat') return this.talk(p, m.text);
+    if (this.watchers.has(p)) return;
     const vip = () => { if (!p.vip) throw new Fault('bad', 'Only the VIP can do that.'); };
     switch (m.t) {
       case 'setup': {
         vip(); const s = this.setup, lobby = this.phase === 'lobby';
         if (WORLDS.includes(m.world)) s.world = m.world;
+        if (['off', 'clean', 'dirty'].includes(m.trash)) s.trash = m.trash;
         if (lobby && CHIPS.includes(m.chips)) s.chips = m.chips;
         if (lobby && Object.hasOwn(SPEED, m.speed)) s.speed = m.speed;
         if (lobby && typeof m.rebuy === 'boolean') s.rebuy = m.rebuy;
@@ -255,7 +316,7 @@ export class Room {
       case 'start': vip(); return this.startGame();
       case 'pause': vip(); this.setPaused(true); return this.send();
       case 'resume': vip(); this.setPaused(false); this.nudge(); return this.send();
-      case 'end': vip(); return this.end();
+      case 'end': vip(); return this.end(m.when);
       case 'again': vip(); return this.again();
       case 'face': { const f = this.goodFace(m.face); if (this.phase === 'lobby' && f && !this.players.some(q => q !== p && q.face === f)) p.face = f; return this.send(); }
       case 'act':
@@ -278,7 +339,7 @@ export class Room {
     const T = this.table, playing = this.phase === 'playing', now = Date.now();
     const lvl = playing ? this.level() : 0, len = SPEED[this.setup.speed].level * 60000;
     return {
-      code: this.code, phase: this.phase, paused: this.paused, setup: this.setup, now, watchers: this.watchers.size, podium: this.podium,
+      code: this.code, phase: this.phase, paused: this.paused, setup: this.setup, now, watchers: this.watchers.size, podium: this.podium, early: this.phase === 'podium' && !!this.early, ending: this.ending,
       players: this.players.filter(p => !p.gone || T.inHand(p.seat)).map(p => {
         const s = playing ? T.at(p.seat) : null, shown = !!(s?.cards && s.shown);
         return {
@@ -317,17 +378,17 @@ export class Room {
     for (const s of this.screens) s.say({ t: 'state', state: this.view(s, base), events });
     for (const p of [...this.players, ...this.watchers]) p.sock?.say({ t: 'state', state: this.view(p.sock, base), events: p.sock === fresh ? [] : forPhones });
   }
-  close() { clearTimeout(this.timer); }
+  close() { clearTimeout(this.timer); clearTimeout(this.mouthing); }
 
   // ---- surviving a page refresh, when the TV's own browser runs the room (online/)
   save() {
     const { rand, ...table } = this.table, people = l => [...l].map(({ sock, ...p }) => p);
-    const keep = Object.fromEntries(['code', 'key', 'phase', 'paused', 'podium', 'setup', 'levelStart', 'lastLevel', 'idle', 'sleeping', 'pausedAt'].map(k => [k, this[k]]));
+    const keep = Object.fromEntries(['code', 'key', 'phase', 'paused', 'podium', 'setup', 'levelStart', 'lastLevel', 'idle', 'sleeping', 'pausedAt', 'ending', 'early', 'chat'].map(k => [k, this[k]]));
     return JSON.stringify({ keep, table, players: people(this.players), stacks: [...(this.stacks || [])], at: Date.now() });
   }
   static load(text) {
     const d = JSON.parse(text), r = new Room(d.keep.code);
-    Object.assign(r, d.keep); Object.assign(r.table, d.table); r.stacks = new Map(d.stacks);
+    Object.assign(r, d.keep); r.setup.trash ??= 'dirty'; Object.assign(r.table, d.table); r.stacks = new Map(d.stacks);
     const gap = Date.now() - d.at; if (r.levelStart) r.levelStart += gap; if (r.pausedAt) r.pausedAt += gap;
     r.players = d.players.map(p => ({ ...p, sock: null, lostAt: p.bot ? 0 : Date.now() }));
     if (r.phase === 'playing' && !r.idle && !r.sleeping) {

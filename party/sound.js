@@ -82,6 +82,15 @@ const sounds = {
   allin() { const t = ctx.currentTime; tone(95, t, { vol: .5, dur: .9, to: 34 }); hiss(t, { vol: .16, dur: .5, f: 300, to: 90, type: 'lowpass' }); chips(16, 1, .7); instrument[room](key[room] - 12, t + .04, 1.3, 1.6); instrument[room](key[room] - 5, t + .04, 1, 1.6); },
   blinds() { play([0, 5, 12], .16, .9); },
   react() { const t = ctx.currentTime; tone(420, t, { vol: .1, dur: .07, to: 900 }); },
+  // someone said something: a soft tap and one quiet note
+  chat() { const t = ctx.currentTime; tone(330, t, { vol: .05, dur: .06, to: 520 }); instrument[room](key[room] + 19, t + .04, .28, .5); },
+  // last hand: two slow bell strokes, an octave apart
+  last() { play([[0, 7], [12, 19]], .34, 1, 1.5); },
+  // one player's chips being counted out, a step higher each time
+  tally({ secs = 1, step = 0, last } = {}) {
+    const t = ctx.currentTime, n = Math.round(secs * (last ? 16 : 12)); for (let i = 0; i < n; i++) chip(t + (i / n) ** .8 * secs, last ? .9 : .7, rnd(-.2, .2));
+    if (!last) instrument[room](key[room] + [0, 2, 4, 5, 7, 9, 11, 12][step % 8], t + secs, .75, .7);
+  },
   win({ big } = {}) { play(big ? [0, 4, 7, 12, [7, 16], [12, 19, 24]] : [[0, 7], [4, 12]], big ? .115 : .14, 1.05, big ? 1.6 : 1); if (big) setTimeout(() => ctx && chips(18, .8, 1.1), 1100); },
   out() { play([7, 6, 5, [0, -12]], .22, .9, .9); },
   podium() { play([[0, 7], [0, 7], [0, 7], [5, 12], [7, 14], [12, 16, 19, 24]], .19, 1.1, 1.4); },

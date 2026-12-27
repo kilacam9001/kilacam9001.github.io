@@ -2,6 +2,7 @@
 import { connect } from './net.js';
 import { h, setText, fit, store, sheet, closeSheet, sheetId, ask, warm, cardName, drawCard, FACES, loadFaces, portrait } from './play-ui.js';
 import { stayAwake, letSleep } from './play-awake.js';
+import { startChat, chatLines, chatButton, chatRefused, chatNotice, chatOpen, closeChat, forgetChat, chatOnline, chatTurn, chatSecs } from './play-chat.js';
 import { money, ladder, nearest, stepAt, picks, betLabel, clampBet } from './play-bets.js';
 
 const $app = document.getElementById('app'), $net = document.getElementById('net'), $say = document.getElementById('say');
@@ -35,10 +36,11 @@ function join() {
       joined: mineOnly(m => {
         key = m.key; me.code = m.code || me.code;
         store.set('room:' + me.code, { key, at: Date.now() }); store.set('me', me); store.set('last', me.code);
-        history.replaceState(null, '', location.pathname + '?code=' + me.code);
+        history.replaceState(history.state, '', location.pathname + '?code=' + me.code);
         lockN = null;
       }),
       state: mineOnly((m, ev) => onState(m, ev || [])),
+      chat: mineOnly(m => chatLines(m, me.code)),
       error: mineOnly(m => onError(m)),
       status: mineOnly(s => onStatus(s)),
     },
@@ -54,17 +56,18 @@ function onStatus(s) {
 function showNet() {
   $net.hidden = online || !S;
   setText($net, 'Lost the connection. Getting you back in.');
-  document.body.classList.toggle('offline', !online);
+  document.body.classList.toggle('offline', !online); chatOnline(online);
 }
 
 function onError(m) {
   if (m.code === 'bad') { lockN = null; if (S) { render([]); toast(m.text); } else joinView({ form: m.text }); return; }
+  if (m.code === 'slow') { if (!chatRefused(m.text)) toast(m.text); return; }
   if (m.code === 'replaced') {
-    link.close(); letSleep(); S = null; closeSheet(); $net.hidden = true;
+    closeChat(); link.close(); letSleep(); S = null; closeSheet(); $net.hidden = true;
     return blank('Playing on another phone', m.text || 'You opened your seat somewhere else.', 'Play here instead', () => { blank('Getting your seat back', ''); join(); stayAwake(); });
   }
   if (!['noroom', 'kicked', 'name'].includes(m.code)) return toast(m.text);
-  link.close(); letSleep(); S = null; closeSheet(); $net.hidden = true;
+  forgetChat(); link.close(); letSleep(); S = null; closeSheet(); $net.hidden = true;
   if (m.code !== 'name') { store.del('room:' + me.code); store.del('last'); key = null; }
   joinView(m.code === 'noroom' ? { code: m.text } : m.code === 'name' ? { name: m.text } : { form: m.text });
 }
@@ -72,7 +75,8 @@ function onError(m) {
 let toastTimer;
 function toast(text) {
   document.querySelector('.toast')?.remove();
-  if (!text) return;
+  document.querySelector('.pop')?.remove();
+  if (!text || chatNotice(text)) return;
   const t = h('div', { class: 'toast', role: 'status', text });
   document.body.append(t); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.remove(), 3200);
 }
@@ -90,6 +94,22 @@ function onState(state, events) {
     if (e.t === 'street') handHold = performance.now() + (runout ? { flop: 2200, turn: 2700, river: 3200 } : { flop: 1500, turn: 1200, river: 1300 })[e.street];
   }
   render(first ? [] : events);
+  if (!first && S.phase === 'playing' && !!S.ending !== wasEnding) {
+    const t = S.ending ? 'This is the last hand. The final count comes next.' : 'Not the last hand after all. The game goes on.';
+    if (!sheetId()) toast(t);
+    say(t);
+  }
+  wasEnding = !!S.ending;
+}
+let wasEnding = false;
+
+// a new message shows for a moment under the top bar. Never while you have a bet to make or a result to read, and it cannot be pressed.
+let popTimer;
+function pop(l) {
+  if (!S || sheetId() || document.hidden || (view === 'play' && (S.you.act || S.table?.results))) return;
+  document.querySelector('.pop')?.remove();
+  const t = h('div', { class: 'pop' }, portrait(l.face, l.name), h('p', {}, h('b', { text: l.name }), h('span', { text: l.text })));
+  document.body.append(t); clearTimeout(popTimer); popTimer = setTimeout(() => t.remove(), 4000);
 }
 
 function setWorld(w) {
@@ -104,7 +124,9 @@ function render(events) {
   const want = S.phase === 'lobby' ? 'lobby' : S.phase === 'podium' ? 'podium' : 'play';
   if (want !== view) { closeSheet(); ({ lobby: lobbyView, podium: podiumView, play: playView })[want](); }
   ({ lobby: lobbyUpdate, podium: podiumUpdate, play: playUpdate })[want](events);
+  if (view !== 'play') chatTurn('');
   if (sheetId() === 'menu') menuUpdate();
+  if (sheetId() === 'end') endUpdate();
   if (sheetId() === 'faces') facesUpdate();
 }
 
@@ -112,7 +134,8 @@ function mount(name, ...kids) {
   view = document.body.dataset.view = name; V = {}; turnOn(false); document.body.classList.remove('won');
   document.title = 'Riverhouse';
   const el = h('main', { class: 'view ' + name }, kids);
-  $app.replaceChildren(el); $app.inert = false;
+  for (const x of document.querySelectorAll('.toast,.pop')) if (name !== 'lobby') x.remove();
+  $app.replaceChildren(el); $app.inert = chatOpen();
   return el;
 }
 function blank(title, text, btn, go) {
@@ -221,13 +244,13 @@ function lobbyUpdate() {
     seg('Starting chips', setup.chips, [2000, 5000, 10000].map(v => [v, money(v)]), chips => send({ t: 'setup', chips })),
     seg('Speed', setup.speed, [['quick', 'Quick'], ['normal', 'Normal'], ['slow', 'Slow']], speed => send({ t: 'setup', speed })),
     seg('When someone runs out', !!setup.rebuy, [[false, 'Out', 'Last one standing wins'], [true, 'Buy back in', 'Nobody has to sit out']], rebuy => send({ t: 'setup', rebuy }), 'two')]);
-  keyed(V.people, JSON.stringify([vip, you.seat, S.players.map(x => [x.seat, x.name, x.face, x.online, x.vip])]), () => [
+  keyed(V.people, JSON.stringify([vip, you.seat, S.setup.trash, S.players.map(x => [x.seat, x.name, x.face, x.online, x.vip])]), () => [
     h('h2', { text: `At the table, ${n} of 8` }), people(vip),
-    vip && n < 8 && h('button', { type: 'button', class: 'btn ghost wide', text: 'Add a computer player', onclick: addBot })]);
+    vip && n < 8 && h('button', { type: 'button', class: 'btn ghost wide', text: 'Add a computer player', onclick: addBot }), vip && trashTalk()]);
   keyed(V.foot, [vip, n > 1, boss?.name].join(), () => vip
     ? [n < 2 && h('p', { class: 'hint', text: 'You need one more player to start.' }),
-      h('button', { type: 'button', class: 'btn main big', disabled: n < 2, text: 'Everybody\u2019s in', onclick: e => { const b = e.currentTarget; b.disabled = true; send({ t: 'start' }); setTimeout(() => { b.disabled = false; }, 2500); } })]
-    : h('p', { class: 'hint', text: boss ? `Waiting for ${boss.name} to start the game.` : 'Waiting for the game to start.' }));
+      h('div', { class: 'footrow' }, chatButton('btn ghost big'), h('button', { type: 'button', class: 'btn main big', disabled: n < 2, text: 'Everybody\u2019s in', onclick: e => { const b = e.currentTarget; b.disabled = true; send({ t: 'start' }); setTimeout(() => { b.disabled = false; }, 2500); } }))]
+    : [h('p', { class: 'hint', text: boss ? `Waiting for ${boss.name} to start the game.` : 'Waiting for the game to start.' }), chatButton('btn main big')]);
 }
 const taken = () => Object.fromEntries(S.players.filter(p => p.seat !== S.you.seat).map(p => [p.face, p.name]));
 let facesBox;
@@ -263,7 +286,7 @@ function playView() {
   V.slot = h('div', { class: 'slot' }, V.acts, V.pre, V.show);
   V.over = h('div', { class: 'over', hidden: true });
   el.append(
-    h('header', { class: 'top' }, V.chipsFace, h('p', { class: 'stack' }, h('small', { text: 'Your chips' }), V.chips), h('p', { class: 'pot' }, h('small', { text: 'Pot' }), V.pot), h('button', { type: 'button', class: 'menu', text: 'Menu', onclick: menuSheet })),
+    h('header', { class: 'top' }, V.chipsFace, h('p', { class: 'stack' }, h('small', { text: 'Your chips' }), V.chips), h('p', { class: 'pot' }, h('small', { text: 'Pot' }), V.pot), V.end = h('button', { type: 'button', class: 'menu two', onclick: endSheet }), V.last = h('p', { class: 'menu two last', text: 'Last hand' }), chatButton('menu'), h('button', { type: 'button', class: 'menu', text: 'Menu', onclick: menuSheet })),
     h('div', { class: 'status' }, V.big, V.sub),
     h('div', { class: 'stage' }, V.hand, V.panel), V.best,
     V.dock = h('div', { class: 'dock' }, V.react, V.time, V.slot), V.over);
@@ -332,6 +355,8 @@ const level = () => Math.max(0, ...S.players.map(p => p.bet || 0));
 
 function turnOn(on) { document.body.classList.toggle('myturn', on); if (!on) document.body.classList.remove('hurry'); }
 const freeFace = () => { const used = S.players.map(p => p.face), free = FACES.filter(f => !used.includes(f.id)); return free[Math.random() * free.length | 0]; };
+const hasBot = () => S.players.some(p => p.bot);
+const trashTalk = () => hasBot() && seg('Computer players\u2019 trash talk', S.setup.trash, [['dirty', 'Dirty'], ['clean', 'Clean'], ['off', 'Off']], trash => send({ t: 'setup', trash }));
 const addBot = () => send({ t: 'bot', face: freeFace()?.id });
 
 function playUpdate(events) {
@@ -381,6 +406,14 @@ function playUpdate(events) {
     if (kind === 'check' ? act.check : !act.check) { clearTimeout(V.preT); V.preT = setTimeout(() => { if (pre && S?.you.act?.n === forN) { pre = null; doAct(kind); } }, 700); } else pre = null;
   }
   const auto = n !== null && !!pre;
+
+  // the way to call the game, and the sign that somebody has
+  V.end.hidden = !you.vip; V.last.hidden = you.vip || !S.ending;
+  setText(V.end, S.ending ? 'Last hand' : 'End game'); V.end.classList.toggle('last', !!S.ending);
+  V.end.setAttribute('aria-label', S.ending ? 'This is the last hand. Change that' : 'End the game');
+  V.end.parentElement.classList.toggle('full', !!(you.vip || S.ending));
+  chatTurn(n !== null && !auto ? act.check ? 'Your turn. Nothing to call.' : `Your turn. ${money(act.toCall)} to call.` : '');
+  if (n !== null) document.querySelector('.pop')?.remove();
 
   // buttons
   if (act) {
@@ -530,7 +563,7 @@ function clock() {
 function tick() {
   if (view !== 'play' || !S?.table?.clock || S.paused) return;
   const s = Math.max(0, Math.ceil((S.table.clock.ends - now()) / 1000)), my = document.body.classList.contains('myturn');
-  setText(V.secs, my ? String(s) : '');
+  setText(V.secs, my ? String(s) : ''); chatSecs(my ? String(s) : '');
   const hot = my && s <= 5;
   document.body.classList.toggle('hurry', hot);
   if (hot && !V.warned) { V.warned = true; vibrate([40, 60, 40]); say('Five seconds left.'); }
@@ -542,8 +575,8 @@ function panels(p) {
   const { you, setup } = S, boss = S.players.find(x => x.vip);
   let k = '', build;
   if (you.canRebuy) { k = 'rebuy' + setup.chips; build = () => [h('h2', { text: 'You\u2019re out of chips' }), h('p', { text: 'Get a fresh stack and you\u2019re in the next hand.' }), h('button', { type: 'button', class: 'btn main', text: `Buy back in for ${money(setup.chips)}`, onclick: e => { const b = e.currentTarget; b.disabled = true; send({ t: 'rebuy' }); setTimeout(() => { b.disabled = false; }, 3000); } })]; }
-  else if (p?.out) { k = 'out' + p.place; build = () => [portrait(p.face, p.name), h('h2', { text: p.place ? `You finished ${ORDINAL[p.place]}` : 'You\u2019re out' }), h('p', { text: 'Stay for the finish. You can still heckle.' })]; }
-  else if (you.watching) { k = 'watch'; build = () => [h('h2', { text: 'You\u2019re watching' }), h('p', { text: 'The action is on the TV. You can take a seat when this game is over, if one is free.' })]; }
+  else if (p?.out) { k = 'out' + p.place; build = () => [portrait(p.face, p.name), h('h2', { text: p.place ? `You finished ${ORDINAL[p.place]}` : 'You\u2019re out' }), h('p', { text: 'Stay for the finish. You can still heckle.' }), chatButton('btn main', 'Open the chat')]; }
+  else if (you.watching) { k = 'watch'; build = () => [h('h2', { text: 'You\u2019re watching' }), h('p', { text: 'The action is on the TV. You can take a seat when this game is over, if one is free.' }), chatButton('btn main', 'Open the chat')]; }
   const showPanel = !!k && !you.cards;
   V.panel.hidden = !showPanel; V.hand.hidden = showPanel;
   if (showPanel) keyed(V.panel, k, build);
@@ -552,8 +585,8 @@ function panels(p) {
   k = S.paused ? 'paused' + !!you.vip + boss?.name : you.away ? 'away' : '';
   V.over.hidden = !k;
   if (k) keyed(V.over, k, () => S.paused
-    ? [h('h1', { text: 'Paused' }), h('p', { text: you.vip ? 'Everyone\u2019s clock is stopped.' : boss ? `${boss.name} can start it again.` : 'Back soon.' }), you.vip && h('button', { type: 'button', class: 'btn main big', text: 'Carry on', onclick: () => send({ t: 'resume' }) }), you.vip && h('button', { type: 'button', class: 'btn ghost wide', text: 'Menu', onclick: menuSheet })]
-    : [h('h1', { text: 'Still there?' }), h('p', { text: 'You missed your turn, so your hands are being folded for you.' }), h('button', { type: 'button', class: 'btn main big', text: 'I\u2019m back', onclick: () => send({ t: 'back' }) })]);
+    ? [h('h1', { text: 'Paused' }), h('p', { text: you.vip ? 'Everyone\u2019s clock is stopped.' : boss ? `${boss.name} can start it again.` : 'Back soon.' }), you.vip && h('button', { type: 'button', class: 'btn main big', text: 'Carry on', onclick: () => send({ t: 'resume' }) }), chatButton('btn ghost wide'), you.vip && h('button', { type: 'button', class: 'btn ghost wide', text: 'Menu', onclick: menuSheet })]
+    : [h('h1', { text: 'Still there?' }), h('p', { text: 'You missed your turn, so your hands are being folded for you.' }), h('button', { type: 'button', class: 'btn main big', text: 'I\u2019m back', onclick: () => send({ t: 'back' }) }), chatButton('btn ghost wide')]);
   else V.over.dataset.k = '';
 }
 
@@ -575,34 +608,73 @@ function menuSheet() {
 }
 function menuUpdate() {
   const vip = S.you.vip && S.phase === 'playing';
-  keyed(menuBox, JSON.stringify([vip, S.paused, S.setup.world, S.players.map(x => [x.seat, x.name, x.online])]), () => !vip ? [] : [
+  keyed(menuBox, JSON.stringify([vip, S.paused, S.setup.world, S.setup.trash, S.players.map(x => [x.seat, x.name, x.online])]), () => !vip ? [] : [
     h('h2', { text: 'Run the game' }),
     h('div', { class: 'pair' },
       h('button', { type: 'button', class: 'btn alt', text: S.paused ? 'Carry on' : 'Pause', onclick: () => { send({ t: S.paused ? 'resume' : 'pause' }); closeSheet(); } }),
-      h('button', { type: 'button', class: 'btn ghost', text: 'End the game', onclick: () => ask('sure', 'End the game now?', 'The TV shows the final places by chips. You can play again after.', 'End the game', 'Keep playing', () => send({ t: 'end' })) })),
+      h('button', { type: 'button', class: 'btn ghost', text: 'End the game', onclick: endSheet })),
     h('h2', { text: 'Room' }), rooms(S.setup.world),
     h('h2', { text: 'Players' }), people(true, true),
-    S.players.length < 8 && h('button', { type: 'button', class: 'btn ghost wide', text: 'Add a computer player', onclick: addBot })]);
+    S.players.length < 8 && h('button', { type: 'button', class: 'btn ghost wide', text: 'Add a computer player', onclick: addBot }), vip && trashTalk()]);
+}
+
+// ---- calling the game early
+let endBox;
+function endSheet() {
+  if (!S?.you.vip || S.phase !== 'playing') return;
+  endBox = h('div', { class: 'calls' });
+  sheet('end', 'End the game', [endBox]);
+  endUpdate();
+}
+function endUpdate() {
+  if (!S.you.vip || S.phase !== 'playing') return closeSheet();
+  const call = (cls, t, sub, when) => h('button', { type: 'button', class: 'btn ' + cls, onclick: () => { closeSheet(); if (when) send({ t: 'end', when }); } }, h('span', { text: t }), sub && h('small', { text: sub }));
+  const over = !!S.table?.results;
+  keyed(endBox, [S.ending, over].join(), () => S.ending
+    ? [h('h2', { text: 'This is the last hand' }), h('p', { text: 'When it\u2019s over, the chips are counted and the TV shows who won.' }),
+      call('main', 'Keep playing', 'It\u2019s not the last hand after all', 'cancel'),
+      call('ghost', 'End it right now', over ? 'Go straight to the count' : 'This hand stops and its bets go back', 'now'),
+      call('plain', 'Leave it as the last hand')]
+    : [h('h2', { text: 'Ready to call it?' }), h('p', { text: 'The chips are counted and the TV shows who won. You can start another game after.' }),
+      call('main', 'After this hand', 'Finish this one, then count up', 'hand'),
+      call('ghost', 'Right now', over ? 'Go straight to the count' : 'This hand stops and its bets go back', 'now'),
+      call('plain', 'Keep playing')]);
 }
 
 // ---- podium
 function podiumView() {
   const el = mount('podium');
   V.head = h('div', { class: 'me col' }); V.places = h('ol', { class: 'people places' }); V.foot = h('div', { class: 'foot' });
-  el.append(h('div', { class: 'scroll' }, V.head, V.places), V.foot);
+  el.append(h('div', { class: 'scroll' }, V.head, S.early && h('h2', { text: 'Final count' }), V.places), V.foot);
 }
+const swing = n => n > 0 ? `Won ${money(n)}` : n < 0 ? `Lost ${money(-n)}` : 'Broke even';
 function podiumUpdate() {
   const all = [...(S.podium || [])].sort((a, b) => a.place - b.place), my = all.find(x => x.seat === S.you.seat), boss = S.players.find(x => x.vip);
-  keyed(V.head, JSON.stringify(my || 0), () => [my && portrait(my.face, my.name), h('h1', { text: !my ? 'That\u2019s the game' : my.place === 1 ? 'You won the night' : `You finished ${ORDINAL[my.place]}` }), h('p', { text: my ? my.place === 1 ? `With ${money(my.chips)} in chips.` : my.chips ? `You left with ${money(my.chips)}.` : 'You played every chip you had.' : all[0] ? `${all[0].name} won it.` : '' })]);
-  keyed(V.places, JSON.stringify(all), () => all.map(x => h('li', { class: x === my ? 'mine' : '' }, h('b', { class: 'pl', text: ORDINAL[x.place] }), portrait(x.face, x.name), h('span', { class: 'nm' }, h('b', { text: x.name })), h('span', { class: 'ch', text: money(x.chips) }))));
+  const score = x => x.net ?? x.chips, level = S.early && all.length > 1 && all.every(x => score(x) === score(all[0]));     // called before anyone won anything
+  const title = !my || level ? 'That\u2019s the game' : my.place === 1 ? 'You won the night' : `You finished ${ORDINAL[my.place]}`;
+  const line = level ? 'Everybody finished level.' : !my ? all[0] ? `${all[0].name} won it.` : ''
+    : my.net !== undefined ? my.net > 0 ? `You\u2019re up ${money(my.net)}.` : my.net < 0 ? `You\u2019re down ${money(-my.net)}.` : 'You broke even.'
+    : S.early ? my.chips ? `You had ${money(my.chips)} at the final count.` : 'You were out of chips before the final count.'
+    : my.place === 1 ? `With ${money(my.chips)} in chips.` : my.chips ? `You left with ${money(my.chips)}.` : 'You played every chip you had.';
+  keyed(V.head, JSON.stringify([my || 0, title, line]), () => [my && portrait(my.face, my.name), h('h1', { text: title }), h('p', { text: line })]);
+  keyed(V.places, JSON.stringify([all, S.early]), () => all.map(x => h('li', { class: x === my ? 'mine' : '' }, h('b', { class: 'pl', text: ORDINAL[x.place] }), portrait(x.face, x.name),
+    h('span', { class: 'nm' }, h('b', { text: x.name }), x.buys > 1 && h('small', { text: x.buys === 2 ? 'Bought back in once' : `Bought back in ${x.buys - 1} times` })),
+    h('span', { class: 'ch' }, x.net !== undefined ? [h('b', { text: swing(x.net) }), h('small', { text: `${money(x.chips)} in chips` })] : money(x.chips)))));
   keyed(V.foot, [S.you.vip, boss?.name].join(), () => S.you.vip
-    ? h('button', { type: 'button', class: 'btn main big', text: 'Play again', onclick: () => send({ t: 'again' }) })
-    : h('p', { class: 'hint', text: boss ? `${boss.name} can start another game.` : '' }));
+    ? h('div', { class: 'footrow' }, chatButton('btn ghost big'), h('button', { type: 'button', class: 'btn main big', text: 'Play again', onclick: () => send({ t: 'again' }) }))
+    : [h('p', { class: 'hint', text: boss ? `${boss.name} can start another game.` : '' }), chatButton('btn main big')]);
 }
 
 // ---- phone manners
 document.addEventListener('contextmenu', e => { if (!e.target.closest('input')) e.preventDefault(); });
 document.addEventListener('gesturestart', e => e.preventDefault());
+// whatever was covering the buttons has just gone: a second tap meant for it must not fold or call
+addEventListener('sheetclosed', () => { litAt = performance.now(); });
+startChat({
+  send: m => send(m), myName: () => mine()?.name || me.name, isBot: l => !!player(l.seat)?.bot && player(l.seat).name === l.name, peek: pop,
+  opened: () => { $app.inert = true; document.querySelector('.pop')?.remove(); },
+  closed: () => { litAt = performance.now(); setTimeout(() => { if (!chatOpen() && !sheetId()) $app.inert = false; }, GUARD); },
+});
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') { if (view === 'play') { V.release(); showCards(); } } else { V.clockKey = null; if (view === 'play' && S?.table) clock(); }
 });
