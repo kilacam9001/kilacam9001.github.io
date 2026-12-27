@@ -12,7 +12,7 @@ const GUARD = 450;      // ms after your turn arrives before a press counts, so 
 
 let link = null, S = null, skew = 0, online = false, view = null, V = {};
 let me = { code: '', name: '', face: '' }, key = null;
-let swapped = false, peek = false, held = false, lockN = null, litAt = 0, lastAct = null, pre = null, reactAt = 0, runout = false, handHold = 0;
+let swapped = false, peek = false, lockN = null, litAt = 0, lastAct = null, pre = null, reactAt = 0, runout = false, handHold = 0;
 let always = !!store.get('always'), buzz = store.get('buzz') !== false;
 
 const send = m => link?.send(m);
@@ -245,7 +245,7 @@ function facesUpdate() {
 // ---- playing
 function playView() {
   const el = mount('play');
-  V.cards = [0, 1].map(i => { const face = h('canvas', { class: 'front' }), back = h('canvas', { class: 'back' }); return { face, back, el: h('div', { class: 'card c' + i }, h('div', { class: 'turn' }, back, face)) }; });
+  V.cards = [0, 1].map(i => { const face = h('canvas', { class: 'front' }), back = h('canvas', { class: 'back' }), corner = h('canvas', { class: 'corner' }); return { face, back, corner, el: h('div', { class: 'card c' + i }, h('div', { class: 'turn' }, back, face), h('div', { class: 'flap' }, corner)) }; });
   V.hand = h('button', { type: 'button', class: 'hand', 'aria-pressed': 'false' }, V.cards.map(c => c.el));
   V.panel = h('div', { class: 'panel', hidden: true });
   V.chips = h('b'); V.chipsFace = h('span', { class: 'mini' }); V.pot = h('b');
@@ -268,24 +268,35 @@ function playView() {
     h('div', { class: 'stage' }, V.hand, V.panel), V.best,
     V.dock = h('div', { class: 'dock' }, V.react, V.time, V.slot), V.over);
 
-  // press and hold to look, or tap to turn the cards over until the next tap
-  let t0 = 0, was = false, id = null;
+  // Swipe down on the cards to peel up their top edge, only as far as the finger goes; let go and they lie flat again.
+  // The suit comes into sight first, then the number. A tap turns the cards right over until the next tap.
+  let t0 = 0, y0 = 0, id = null, moved = false, want = 0, lift = 0, frame = 0, then = 0;
+  const peel = t => {
+    const dt = Math.min(50, t - then || 16); then = t;
+    lift += (want - lift) * (1 - Math.exp(-dt / (want > lift ? 110 : 70)));
+    if (Math.abs(want - lift) < .004) lift = want;
+    V.hand.style.setProperty('--peel', lift.toFixed(4)); V.hand.classList.toggle('peeling', lift > 0);
+    frame = lift === want ? 0 : requestAnimationFrame(peel);
+  };
+  const pull = n => { want = n; if (!frame && lift !== want) { then = performance.now(); frame = requestAnimationFrame(peel); } };
   V.hand.addEventListener('pointerdown', e => {
     if (e.button || id !== null || !S.you.cards) return;
-    id = e.pointerId; t0 = e.timeStamp;      // when the finger really moved, even if the phone was busy
-    was = peek; held = true;
+    id = e.pointerId; t0 = e.timeStamp; y0 = e.clientY; moved = false;      // when the finger really moved, even if the phone was busy
     try { V.hand.setPointerCapture(id); } catch { /* fine */ }
-    showCards();
+  });
+  V.hand.addEventListener('pointermove', e => {
+    if (e.pointerId !== id) return;
+    const d = e.clientY - y0; if (Math.abs(d) > 7) moved = true;
+    if (moved && !peek && !always) pull(Math.max(0, Math.min(1, (d - 7) / (V.cards[0].el.offsetWidth * .5))));
   });
   const up = e => {
     if (e.pointerId !== id) return;
-    id = null; held = false;
-    const tap = e.type === 'pointerup' && e.timeStamp - t0 < 300;
-    peek = tap ? !was : false; showCards();
+    id = null; pull(0);
+    if (e.type === 'pointerup' && !moved && e.timeStamp - t0 < 400) { peek = !peek; showCards(); }
   };
   V.hand.addEventListener('pointerup', up); V.hand.addEventListener('pointercancel', up); V.hand.addEventListener('lostpointercapture', up);
   V.hand.addEventListener('click', e => { if (e.detail === 0 && S.you.cards) { peek = !peek; showCards(); } });   // keyboard and screen readers
-  V.release = () => { id = null; held = false; peek = false; };
+  V.release = () => { id = null; peek = false; cancelAnimationFrame(frame); frame = want = lift = 0; V.hand.style.setProperty('--peel', 0); V.hand.classList.remove('peeling'); };
   size();
 }
 
@@ -303,7 +314,7 @@ new ResizeObserver(size).observe($app);
 
 function showCards() {
   if (view !== 'play') return;
-  const { you } = S, up = !!you.cards && (always || held || peek);
+  const { you } = S, up = !!you.cards && (always || peek);
   V.hand.classList.toggle('up', up);
   V.hand.setAttribute('aria-pressed', String(up));
   V.hand.setAttribute('aria-label', !you.cards ? 'No cards yet' : up ? you.cards.map(cardName).join(' and ') : 'Your cards, face down. Tap to look.');
@@ -312,7 +323,7 @@ function showCards() {
   if (wait > 0 && !you.act) { clearTimeout(V.bestT); V.bestT = setTimeout(showCards, wait + 20); if (up && V.wasUp) return; }
   V.wasUp = up;
   const name = wait > 0 && !you.act ? '' : you.hand;
-  setText(V.best, !you.cards ? '' : up ? name || '' : 'Hold to look, or tap');
+  setText(V.best, !you.cards ? '' : up ? name || '' : 'Swipe down to peek, tap to flip');
   V.best.classList.toggle('named', up);
 }
 
@@ -340,7 +351,7 @@ function playUpdate(events) {
     V.hand.classList.remove('deal');
     if (fresh && cardKey) { void V.hand.offsetWidth; V.hand.classList.add('deal'); }
   }
-  if (you.cards) you.cards.forEach((c, i) => { drawCard(V.cards[i].face, world, c); drawCard(V.cards[i].back, world, 'back'); });
+  if (you.cards) you.cards.forEach((c, i) => { drawCard(V.cards[i].face, world, c); drawCard(V.cards[i].back, world, 'back'); drawCard(V.cards[i].corner, world, c); });
   V.hand.classList.toggle('none', !you.cards);
   V.hand.classList.toggle('folded', !!you.folded);
   showCards();
@@ -350,8 +361,7 @@ function playUpdate(events) {
   if (n !== lastAct) {
     if (['raise', 'sure', 'menu'].includes(sheetId()) && (n !== null || sheetId() !== 'menu')) { if (sheetId() !== 'sure' || n !== null || lastAct !== null) closeSheet(); }
     lastAct = n; lockN = null; litAt = performance.now(); V.acts.dataset.did = '';
-    if (n !== null) {
-      V.release(); showCards();
+    if (n !== null) {      // the cards stay as their owner left them, even mid-peek
       if (!pre) { vibrate([90, 70, 90]); say(act.check ? 'Your turn. You can check.' : `Your turn. ${money(act.toCall)} to call.`); }
     }
   }
