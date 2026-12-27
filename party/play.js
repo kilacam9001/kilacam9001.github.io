@@ -161,7 +161,7 @@ function joinView(err = {}) {
     me.code = c; me.name = n; key ||= store.get('room:' + c)?.key || null;
     document.activeElement?.blur?.();
     go.disabled = true; setText(go, 'Joining');
-    setTimeout(() => { if (view === 'join' && go.isConnected && go.disabled) { go.disabled = false; setText(go, 'Join the table'); setText(bad, 'No answer yet. Check that the table is still open on the TV.'); } }, 6000);
+    setTimeout(() => { if (view === 'join' && go.isConnected && go.disabled) { go.disabled = false; setText(go, 'Join the table'); setText(bad, 'No answer yet. Put this phone on the same Wi-Fi as the computer on the TV, and turn off any VPN.'); } }, 6000);
     join(); stayAwake();
   } });
   const bad = h('p', { class: 'err', role: 'alert', text: err.form || '' });
@@ -272,14 +272,15 @@ function playView() {
   let t0 = 0, was = false, id = null;
   V.hand.addEventListener('pointerdown', e => {
     if (e.button || id !== null || !S.you.cards) return;
-    id = e.pointerId; t0 = performance.now(); was = peek; held = true;
+    id = e.pointerId; t0 = e.timeStamp;      // when the finger really moved, even if the phone was busy
+    was = peek; held = true;
     try { V.hand.setPointerCapture(id); } catch { /* fine */ }
     showCards();
   });
   const up = e => {
     if (e.pointerId !== id) return;
     id = null; held = false;
-    const tap = e.type === 'pointerup' && performance.now() - t0 < 260;
+    const tap = e.type === 'pointerup' && e.timeStamp - t0 < 300;
     peek = tap ? !was : false; showCards();
   };
   V.hand.addEventListener('pointerup', up); V.hand.addEventListener('pointercancel', up); V.hand.addEventListener('lostpointercapture', up);
@@ -442,7 +443,7 @@ function press(what) {
   raiseSheet(a, p);
 }
 const sure = (t, d, y, no, go) => { const n = S.you.act.n; ask('sure', t, d, y, no, () => { if (S?.you.act?.n === n) go(); }, { cls: 'hot' }); };
-const allIn = a => sure('Go all in?', `That\u2019s every chip you have: ${money(mine().chips)}.`, `All in ${money(a.maxTo)}`, 'Go back', () => doAct('raise', a.maxTo));
+const allIn = a => sure('Go all in?', `That\u2019s every chip you have: ${money(mine().chips)}.`, `All in ${money(mine().chips)}`, 'Go back', () => doAct('raise', a.maxTo));
 function doAct(kind, to) {
   const a = S?.you.act;
   if (!a || lockN !== null || !online) return;
@@ -603,6 +604,6 @@ await loadFaces();
   const saved = store.get('me') || {}, asked = (new URLSearchParams(location.search).get('code') || '').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 4);
   me = { code: asked || store.get('last') || '', name: saved.name || '', face: saved.face || '' };
   key = me.code ? store.get('room:' + me.code)?.key || null : null;
-  if (key && me.name) { blank('Finding your seat', 'One moment.'); join(); stayAwake(); setTimeout(() => { if (view === 'blank' && !S) blank('Can\u2019t reach the game', 'Check that the table is still open on the TV. We\u2019ll keep trying.', 'Start over', () => { link?.close(); key = null; joinView(); }); }, 7000); }
+  if (key && me.name) { blank('Finding your seat', 'One moment.'); join(); stayAwake(); setTimeout(() => { if (view === 'blank' && !S) blank('Can\u2019t reach the game', 'Put this phone on the same Wi-Fi as the computer on the TV, and turn off any VPN. We\u2019ll keep trying.', 'Start over', () => { link?.close(); key = null; joinView(); }); }, 7000); }
   else joinView();
 }

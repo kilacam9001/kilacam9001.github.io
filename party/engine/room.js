@@ -9,7 +9,7 @@ const SPEED = { quick: { level: 4, turn: 20 }, normal: { level: 8, turn: 30 }, s
 const STEPS = [1, 1.5, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 100, 150, 200, 300, 400];
 const REACTIONS = ['nice', 'haha', 'ouch', 'bluff', 'hurry', 'cheers'];
 const SPREAD = [0, 4, 2, 6, 1, 5, 3, 7];       // seat order, so a small group sits spaced out
-const BOTS = ['Dolly', 'Ace', 'Boone', 'Ruby', 'Vegas', 'Duke', 'Pearl', 'Tex'];
+const BOTS = ['Ace', 'Vegas', 'Tex', 'Jinx', 'River', 'Blaze', 'Dice', 'Domino'];      // names that suit any portrait
 export const cleanName = s => typeof s === 'string' ? s.normalize('NFC').replace(/[\p{C}\s]+/gu, ' ').trim().slice(0, 12).trim() : '';
 
 export class Fault extends Error { constructor(code, text) { super(text); this.code = code; } }

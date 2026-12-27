@@ -279,3 +279,8 @@ body[data-world=nightclub]{--font:Unbounded,system-ui,sans-serif;--ink:#fbf8ff;-
 .plate .tag{display:flex;align-items:center}
 .plate .tag .idx{font-size:1.2em;margin-block:-.12em}
 .plate.right .tag{left:auto;right:.12rem}
+
+/* no 3D in this browser: the board is drawn as big plain cards */
+.flat .tab{font-size:1.02rem}
+.flat .tab .idx{flex-direction:column;justify-content:center;gap:.06em;width:1.36em;height:1.84em;padding:0;border-radius:.13em}
+.flat #lobby::after{content:'3D is off in this browser. For the full table, turn on graphics acceleration in its settings, or try Chrome or Edge.';position:absolute;left:50%;bottom:.2rem;transform:translateX(-50%);white-space:nowrap;font-size:.24rem;opacity:.85}

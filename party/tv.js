@@ -30,7 +30,7 @@ async function loadTable() {
     table = await m.createTable3D($('#gl'));
     table.onFrame(place); plan = await import('./pieces-live.js').catch(() => null);
     await dress(); $('#gl').classList.add('on');
-  } catch (e) { console.warn('3D table not available:', e.message); table = null; ready = false; }
+  } catch (e) { console.warn('3D table not available:', e.message); table = null; ready = false; body.classList.add('flat'); draw(); }
 }
 function dress() {      // put the table in the current room; changes queue up behind each other
   if (!table || tableWorld === world) return building;
@@ -274,7 +274,7 @@ let sizes = null;
 const tabs = Array.from({ length: 5 }, () => { const e = h('div', 'tab'); e.hidden = true; $('#bets').append(e); return e; });
 function drawTabs() {
   const board = held.board ? held.board.value : S.table.board;
-  tabs.forEach((e, i) => { const c = table && ready && S.players.some(p => p.cards) && board[i]; e.hidden = !c; if (c && e.dataset.c !== c) { e.dataset.c = c; e.replaceChildren(index(c)); } });
+  tabs.forEach((e, i) => { const c = (body.classList.contains('flat') || table && ready && S.players.some(p => p.cards)) && board[i]; e.hidden = !c; if (c && e.dataset.c !== c) { e.dataset.c = c; e.replaceChildren(index(c)); } });
 }
 const potEl = $('#pot');
 function place() {
@@ -286,7 +286,10 @@ function place() {
     const { size, gap, z, tilt } = plan.BOARD, b = cardBox(at, 0, z, gap * 4 + CARD.w * size, size, tilt); b.b += 62 * u; boxes.push(b);
     for (const [s] of plates) { const [x, cz] = plan.SEATS[s].cards; boxes.push(cardBox(at, x, cz, CARD.w * 1.2 * 2.05, 1.2, .34)); }
     tabs.forEach((e, i) => { const p = at((i - 2) * gap, z + CARD.h * size / 2); e.style.transform = `translate(${p.x.toFixed(1)}px,${(p.y + 5 * u).toFixed(1)}px) translate(-50%,0)`; });
-  } else boxes.push({ l: W / 2 - 320 * u, r: W / 2 + 320 * u, t: A.board.y - 85 * u, b: A.board.y + 85 * u });
+  } else {
+    boxes.push({ l: W / 2 - 400 * u, r: W / 2 + 400 * u, t: A.board.y - 60 * u, b: A.board.y + 110 * u });
+    if (!table) tabs.forEach((e, i) => { e.style.transform = `translate(${(W / 2 + (i - 2) * 158 * u).toFixed(1)}px,${(A.board.y + 25 * u).toFixed(1)}px) translate(-50%,-50%)`; });      // no 3D: the board is drawn big and plain
+  }
   const items = [], sign = 168 * u;
   for (const [s, o] of plates) {
     const a = A.find(q => q.seat === s), z = sizes.get(s); if (!a || !z) continue;
