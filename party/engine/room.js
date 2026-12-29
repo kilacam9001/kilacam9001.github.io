@@ -10,8 +10,13 @@ const SPEED = { quick: { level: 4, turn: 20 }, normal: { level: 8, turn: 30 }, s
 const STEPS = [1, 1.5, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 100, 150, 200, 300, 400];
 const REACTIONS = ['nice', 'haha', 'ouch', 'bluff', 'hurry', 'cheers'];
 const SPREAD = [0, 4, 2, 6, 1, 5, 3, 7];       // seat order, so a small group sits spaced out
+const WATCHERS = 20;
 const BOTS = ['Ace', 'Vegas', 'Tex', 'Jinx', 'River', 'Blaze', 'Dice', 'Domino'];      // names that suit any portrait
-export const cleanName = s => typeof s === 'string' ? s.normalize('NFC').replace(/[\p{C}\s]+/gu, ' ').trim().slice(0, 12).trim() : '';
+export const cleanName = s => typeof s === 'string' ? s.normalize('NFC').replace(/[\p{C}\s\u115F\u1160\u2800\u3164\uFFA0]+/gu, ' ').trim().slice(0, 12).trim() : '';
+
+// Two names that look the same on the TV count as the same name: other alphabets' twins, accents, I and l, O and 0.
+const TWINS = Object.fromEntries([['a', 'аα'], ['b', 'вβ'], ['c', 'сϲ'], ['d', 'ԁ'], ['e', 'еε'], ['h', 'нһη'], ['j', 'ј'], ['k', 'кκ'], ['l', 'iі1|ιӏı'], ['m', 'мμ'], ['n', 'ո'], ['o', '0оοօ'], ['p', 'рρ'], ['q', 'ԛ'], ['s', 'ѕ'], ['t', 'тτ'], ['u', 'υ'], ['v', 'ν'], ['w', 'ԝω'], ['x', 'хχ'], ['y', 'уγү'], ['z', 'ζ']].flatMap(([to, from]) => [...from].map(c => [c, to])));
+export const skel = s => [...s.normalize('NFKD').toLowerCase().replace(/\p{M}/gu, '')].map(c => TWINS[c] || c).join('');
 
 export const cleanChat = s => typeof s === 'string' ? [...s.normalize('NFC').replace(/[\p{Cc}\p{Zl}\p{Zp}\u202A-\u202E\u2066-\u2069\s]+/gu, ' ').trim()].slice(0, 120).join('').trim() : '';
 
@@ -19,7 +24,7 @@ export class Fault extends Error { constructor(code, text) { super(text); this.c
 
 export class Room {
   constructor(code, { pace = 1 } = {}) {
-    Object.assign(this, { code, pace, key: newKey(), phase: 'lobby', paused: false, screens: new Set(), watchers: new Set(), players: [], podium: null, ending: false, chat: [], touched: Date.now() });
+    Object.assign(this, { code, pace, key: newKey(), phase: 'lobby', paused: false, screens: new Set(), watchers: new Set(), claims: new Map(), players: [], podium: null, ending: false, chat: [], touched: Date.now() });
     this.setup = { world: 'saloon', chips: 5000, speed: 'normal', rebuy: false, trash: 'dirty' };
     this.table = new Table(randomInt);
     this.open = false;       // true while a player is being asked to act
@@ -35,20 +40,21 @@ export class Room {
 
   join_(sock, { name, face, key }) {
     let p = typeof key === 'string' && this.players.find(q => q.key === key && !q.gone);
+    // a watcher whose phone blinked: the new line takes over from the old one
+    const blink = !p && typeof key === 'string' && [...this.watchers].find(w => w.key === key);
+    if (blink) { this.watchers.delete(blink); const old = blink.sock; if (old && old !== sock) { old.seatOf = null; old.say({ t: 'error', code: 'replaced', text: 'You opened the game on another screen.' }); } }
     if (!p) {
       name = cleanName(name);
       if (!name) throw new Fault('name', 'Type a name first.');
-      const same = this.players.find(q => !q.gone && q.name.toLowerCase() === name.toLowerCase());
-      // same name on a different phone: take the seat back once the old phone has been gone a while
-      if (same && !same.bot && !same.sock && Date.now() - same.lostAt > 20000) { p = same; p.key = newKey(); }
-      else if (same) throw new Fault('name', 'Someone already has that name. Try another one.');
+      const same = [...this.players, ...this.watchers].find(q => !q.gone && skel(q.name) === skel(name));
+      // a name is on the TV for anyone to read, so it never wins a seat by itself: without the key, the VIP has to say yes
+      if (same && !same.bot && !same.sock && Date.now() - same.lostAt > 20000 && Date.now() - (same.refused || 0) > 15000 && !this.claims.has(same)) {
+        if (this.humans().some(q => q !== same)) return this.knock(same, sock, face);
+        same.key = newKey(); p = same;      // nobody else is playing, so there is nobody to ask and nobody to fool
+      } else if (same) throw new Fault('name', 'Someone already has that name. Try another one.');
+      else if (this.watchers.size >= WATCHERS) throw new Fault('kicked', 'This table is full.');
     }
-    if (p) {
-      if (p.sock && p.sock !== sock) { const old = p.sock; p.sock = null; old.seatOf = null; old.say({ t: 'error', code: 'replaced', text: 'You opened the game on another screen.' }); }
-      p.sock = sock; p.away = false; p.missed = 0; sock.seatOf = p;
-      sock.say({ t: 'joined', code: this.code, key: p.key, seat: p.seat });
-      this.pickVip(); this.nudge(); this.send([], sock); return this.catchUp(sock);
-    }
+    if (p) return this.sitBack(p, sock);
     const w = { name, face: this.goodFace(face), key: newKey(), sock };
     sock.seatOf = w; this.watchers.add(w);
     const seated = this.seatWatcher(w);
@@ -57,6 +63,37 @@ export class Room {
     this.send(seated ? [{ t: 'joined', seat: w.seat }] : [], sock);
     this.catchUp(sock);
   }
+  sitBack(p, sock) {
+    const asking = this.claims.get(p);
+    if (asking) { this.claims.delete(p); if (asking.sock !== sock) this.refuse(asking); }
+    if (p.sock && p.sock !== sock) { const old = p.sock; p.sock = null; old.seatOf = null; old.say({ t: 'error', code: 'replaced', text: 'You opened the game on another screen.' }); }
+    p.sock = sock; p.away = false; p.missed = 0; sock.seatOf = p;
+    sock.say({ t: 'joined', code: this.code, key: p.key, seat: p.seat });
+    this.pickVip(); this.nudge(); this.send([], sock); this.catchUp(sock);
+  }
+
+  // ---- somebody without the key says a missing player's seat is theirs
+  knock(p, sock, face) {
+    this.claims.set(p, { sock, face, n: this.knocks = (this.knocks || 0) + 1 });
+    sock.say({ t: 'waiting', name: p.name }); this.pickVip(); this.send();
+  }
+  asking(sock) { return [...this.claims.values()].some(c => c.sock === sock); }
+  refuse(c) { c.sock.say({ t: 'error', code: 'name', text: 'That seat is taken. Try another name.' }); }
+  admit(seat, n, ok) {
+    const p = this.bySeat(seat), c = this.claims.get(p);
+    if (!c || c.n !== n) return;
+    this.claims.delete(p);
+    if (ok === true) { p.key = newKey(); return this.sitBack(p, c.sock); }
+    p.refused = Date.now(); this.refuse(c); this.send();
+  }
+  // the seat they were asking about is gone: they can simply join
+  freeClaims() {
+    for (const [p, c] of [...this.claims]) if (p.gone || !this.players.includes(p)) {
+      this.claims.delete(p);
+      try { this.join_(c.sock, { name: p.name, face: c.face }); } catch (e) { c.sock.say({ t: 'error', code: e.code || 'bad', text: e.message }); }
+    }
+  }
+
   // ---- chat: its own small message, so the whole picture is not sent again for every line
   catchUp(sock) { sock.say({ t: 'chat', all: true, list: this.chat }); }
   talk(w, text) {
@@ -129,6 +166,7 @@ export class Room {
 
   drop(sock) {
     this.screens.delete(sock); this.touched = Date.now();
+    for (const [q, c] of this.claims) if (c.sock === sock) { this.claims.delete(q); return this.send(); }
     const p = sock.seatOf; if (!p) return;
     if (this.watchers.delete(p)) return this.send();
     if (p.sock !== sock) return;
@@ -150,9 +188,9 @@ export class Room {
     const sock = p.sock; p.sock = null;
     if (sock) { sock.seatOf = null; sock.say({ t: 'error', code: 'kicked', text: 'The VIP took you out of the game.' }); }
     this.pickVip();
-    if (this.phase !== 'playing') { this.players = this.players.filter(q => q !== p); this.fillSeats(); return this.send([{ t: 'left', seat: p.seat }]); }
+    if (this.phase !== 'playing') { this.players = this.players.filter(q => q !== p); this.fillSeats(); this.send([{ t: 'left', seat: p.seat }]); return this.freeClaims(); }
     if (!this.table.inHand(p.seat) || this.table.phase === 'over') { this.table.seats[p.seat] = null; this.players = this.players.filter(q => q !== p); }
-    ev.push({ t: 'left', seat: p.seat });
+    ev.push({ t: 'left', seat: p.seat }); setTimeout(() => this.freeClaims(), 0);
     // the turn may have moved, or the hand may be decided
     if (this.open && ev[0].t === 'act' && (this.table.phase !== 'bet' || this.table.turn !== this.asked)) { this.open = false; this.send(ev); return this.wait(600, () => this.advance()); }
     this.send(ev);
@@ -285,7 +323,7 @@ export class Room {
     if (this.phase !== 'podium') return;
     this.phase = 'lobby'; this.podium = null; this.early = false; this.players = this.players.filter(p => !p.gone && (p.bot || p.sock));
     for (const p of this.players) Object.assign(p, { out: false, place: null, won: null, away: false });
-    this.fillSeats(); this.pickVip(); this.send();
+    this.fillSeats(); this.pickVip(); this.send(); this.freeClaims();
   }
 
   // ---- messages from phones
@@ -307,12 +345,13 @@ export class Room {
         return this.send();
       }
       case 'bot': {
-        vip(); const name = BOTS.find(n => !this.players.some(q => q.name.toLowerCase() === n.toLowerCase())) || 'Lucky';
+        vip(); const name = BOTS.find(n => ![...this.players, ...this.watchers].some(q => skel(q.name) === skel(n))) || 'Lucky';
         const b = { name, face: typeof m.face === 'string' ? this.goodFace(m.face) : null, key: newKey(), sock: null, bot: true };
         if (!this.seatWatcher(b)) throw new Fault('bad', 'No free seat right now.');
         this.nudge(); return this.send([{ t: 'joined', seat: b.seat }]);
       }
       case 'kick': { vip(); const q = this.bySeat(m.seat); if (q && q !== p) this.remove(q); return; }
+      case 'admit': vip(); return this.admit(m.seat, m.n, m.ok);
       case 'start': vip(); return this.startGame();
       case 'pause': vip(); this.setPaused(true); return this.send();
       case 'resume': vip(); this.setPaused(false); this.nudge(); return this.send();
@@ -328,7 +367,9 @@ export class Room {
         p.reacted = Date.now(); return this.send([{ t: 'react', seat: p.seat, id: m.id }]);
       case 'show': if (this.canShow(p)) this.send(this.table.show(p.seat)); return;
       case 'rebuy': if (this.canRebuy(p)) { this.buyIn(p); this.nudge(); this.send(); } return;
-      case 'back': p.away = false; p.missed = 0; this.nudge(); return this.send();
+      case 'back':
+        if (Date.now() - (p.backed || 0) < 1500) return;
+        p.backed = Date.now(); p.away = false; p.missed = 0; this.nudge(); return this.send();
     }
   }
   canShow(p) { const s = this.table.at(p.seat); return this.phase === 'playing' && this.table.phase === 'over' && !!s?.cards && !s.shown; }
@@ -361,7 +402,8 @@ export class Room {
     const T = this.table, s = this.phase === 'playing' ? T.at(w.seat) : null;
     const act = this.open && !this.paused && T.turn === w.seat ? { n: T.actionNo, ...T.legal(), pot: this.potAll(), bb: T.bb } : null;
     return { seat: w.seat, vip: !!w.vip, watching: false, away: w.away, cards: s?.cards || null, folded: !!(s?.cards && s.folded), hand: s?.cards ? best([...s.cards, ...T.board]).name : null,
-      act, canShow: this.canShow(w), canRebuy: this.canRebuy(w), won: T.phase === 'over' ? w.won : null };
+      act, canShow: this.canShow(w), canRebuy: this.canRebuy(w), won: T.phase === 'over' ? w.won : null,
+      ...(w.vip && this.claims.size && { asks: [...this.claims].map(([p, c]) => ({ seat: p.seat, name: p.name, n: c.n })) }) };
   }
   // The board, showdown hands and results' cards belong to the TV. A phone is sent no cards but its owner's.
   view(sock, base) { return sock.seatOf ? { ...this.noCards(base), you: this.you(sock.seatOf) } : { ...base, join: this.join }; }
@@ -396,6 +438,8 @@ export class Room {
       if (r.table.phase === 'bet' && r.paused) { r.open = true; r.asked = r.table.turn; r.clockTotal = 30000; r.wait(30000, () => r.timeUp()); }
       else r.wait(3000, go);      // a moment for the phones to find their way back
     }
+    // the VIP's phone may not be one of those that come back
+    setTimeout(() => { r.pickVip(); r.send(); }, 20500).unref?.();
     return r;
   }
 }

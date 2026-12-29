@@ -41,6 +41,7 @@ function join() {
       }),
       state: mineOnly((m, ev) => onState(m, ev || [])),
       chat: mineOnly(m => chatLines(m, me.code)),
+      waiting: mineOnly(m => waitView(m.name)),
       error: mineOnly(m => onError(m)),
       status: mineOnly(s => onStatus(s)),
     },
@@ -128,6 +129,7 @@ function render(events) {
   if (sheetId() === 'menu') menuUpdate();
   if (sheetId() === 'end') endUpdate();
   if (sheetId() === 'faces') facesUpdate();
+  knock();
 }
 
 function mount(name, ...kids) {
@@ -140,6 +142,31 @@ function mount(name, ...kids) {
 }
 function blank(title, text, btn, go) {
   mount('blank', h('h1', { text: title }), text && h('p', { text }), btn && h('button', { class: 'btn main', type: 'button', text: btn, onclick: go }));
+}
+
+// ---- coming back without the key (another phone, or a cleared one): whoever runs the game has to say it is really you
+function waitView(name) {
+  forgetChat(); closeSheet(); S = null; $net.hidden = true;
+  blank(`Is that you, ${name}?`, `${name} already has a seat, so the VIP has to let you in. Ask them to look at their phone.`, 'Use a different name', () => { link.close(); letSleep(); joinView(); });
+  say('Waiting for the VIP to let you in.');
+}
+// the VIP's side of it. Never on top of a bet, and the seat stays put until they answer
+let knocked = 0, later = 0, laterT;
+function knock() {
+  const a = S?.you.asks?.[0];
+  if (!a) { if (sheetId() === 'knock') closeSheet(); return; }
+  if (S.you.act) { if (sheetId() === 'knock') { later = 0; closeSheet(); later = 0; } return; }
+  if (sheetId() === 'knock' && knocked === a.n) return;
+  if (chatOpen()) { if (knocked !== a.n) { knocked = a.n; chatNotice(`${a.name} wants back in. Close the chat to answer.`); } return; }
+  if (sheetId() && sheetId() !== 'knock' || performance.now() < later) return;
+  const reply = ok => { answered = true; closeSheet(); send({ t: 'admit', seat: a.seat, n: a.n, ok }); };
+  let answered = false;
+  sheet('knock', `Let ${a.name} back in?`, [
+    h('h2', { text: `Let ${a.name} back in?` }),
+    h('p', { text: `Someone on another phone says they\u2019re ${a.name}. They\u2019d get ${a.name}\u2019s seat, chips and cards, so check it\u2019s really them.` }),
+    h('div', { class: 'pair' }, h('button', { type: 'button', class: 'btn ghost', text: 'Not them', onclick: () => reply(false) }), h('button', { type: 'button', class: 'btn main', text: 'Let them in', onclick: () => reply(true) }))],
+    { onclose: () => { if (!answered) { later = performance.now() + 15000; clearTimeout(laterT); laterT = setTimeout(knock, 15100); } } });
+  if (knocked !== a.n) { knocked = a.n; vibrate(60); say(`${a.name} wants back in.`); }
 }
 
 // ---- join
@@ -669,11 +696,11 @@ function podiumUpdate() {
 document.addEventListener('contextmenu', e => { if (!e.target.closest('input')) e.preventDefault(); });
 document.addEventListener('gesturestart', e => e.preventDefault());
 // whatever was covering the buttons has just gone: a second tap meant for it must not fold or call
-addEventListener('sheetclosed', () => { litAt = performance.now(); });
+addEventListener('sheetclosed', () => { litAt = performance.now(); setTimeout(knock, GUARD); });
 startChat({
   send: m => send(m), myName: () => mine()?.name || me.name, isBot: l => !!player(l.seat)?.bot && player(l.seat).name === l.name, peek: pop,
   opened: () => { $app.inert = true; document.querySelector('.pop')?.remove(); },
-  closed: () => { litAt = performance.now(); setTimeout(() => { if (!chatOpen() && !sheetId()) $app.inert = false; }, GUARD); },
+  closed: () => { litAt = performance.now(); setTimeout(() => { if (!chatOpen() && !sheetId()) $app.inert = false; knock(); }, GUARD); },
 });
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') { if (view === 'play') { V.release(); showCards(); } } else { V.clockKey = null; if (view === 'play' && S?.table) clock(); }

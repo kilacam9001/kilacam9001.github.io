@@ -35,11 +35,16 @@ export async function host(first, on) {
   }
   await claim();
 
+  // Connections that have not become a player or watcher (the room limits those) are few and short-lived: a flood of them
+  // pushes out its own oldest, never somebody at the table.
+  const guests = new Set(), LOOSE = 12;
   function guest(line) {
     const sock = { seatOf: null, say: m => { if (line.open) try { line.send(m); } catch { /* it is closing */ } } };
-    let joined = false, over = false, heard = Date.now(), budget = 40;
-    const gone = () => { if (over) return; over = true; clearInterval(watch); if (joined) room.drop(sock); try { line.close(); } catch { /* gone */ } };
-    const watch = setInterval(() => { budget = Math.min(40, budget + 10); if (Date.now() - heard > 14000) gone(); }, 1000);
+    let joined = false, over = false, heard = Date.now(), budget = 40, idle = 0;
+    const gone = () => { if (over) return; over = true; guests.delete(me); clearInterval(watch); if (joined) room.drop(sock); try { line.close(); } catch { /* gone */ } };
+    const watch = setInterval(() => { budget = Math.min(40, budget + 10); idle = me.loose() ? idle + 1 : 0; if (idle > 20 || Date.now() - heard > 14000) gone(); }, 1000);
+    const me = { gone, loose: () => !sock.seatOf && !room.asking(sock) }; guests.add(me);
+    const loose = [...guests].filter(g => g.loose()); if (loose.length > LOOSE) loose[0].gone();
     line.on('close', gone); line.on('error', gone);
     line.on('data', m => {
       heard = Date.now();
